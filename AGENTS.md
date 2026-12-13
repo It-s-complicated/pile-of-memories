@@ -28,9 +28,9 @@ The first product loop is intentionally small:
 
 ## Tech
 
-- Vite+ + SvelteKit 3 (pre-release) / Svelte 5
+- Vite+ + SvelteKit 3 / Svelte 5
 - Svelte Flow for the canvas
-- PostgreSQL (Supabase or self-hosted)
+- PostgreSQL (self-hosted on Coolify)
 - pnpm for package management
 
 Memory cards are Svelte Flow nodes with `type === "memory"`.
@@ -48,7 +48,7 @@ Memory cards are Svelte Flow nodes with `type === "memory"`.
 - When changing persistence or schema, read [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) and [README.md — Browser cache](README.md#browser-cache).
 - When running locally, configuring authentication, or deploying, read [README.md — Development](README.md#development), [Authentication](README.md#authentication), and [Deployment](README.md#deployment).
 - When adding or changing a request to an external service (GitHub, OpenCode, TypeSafe), update its mock in `src/mocks`; read [README.md — Mock mode](README.md#mock-mode).
-- For local access to the Coolify database, deployment, or moving the Supabase database, read [COOLIFY.md](COOLIFY.md).
+- For Coolify deployment, migrations, and local access to the Coolify database, read [COOLIFY.md](COOLIFY.md).
 - When deciding product scope, read [PRODUCT.md](PRODUCT.md), which separates current behavior from future direction.
 
 ## Agent Tools

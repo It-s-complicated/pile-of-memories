@@ -13,7 +13,7 @@ services:
       # The suffix selects the container port, not a public :3000 URL.
       SERVICE_URL_APP_3000: /
       BETTER_AUTH_URL: ${SERVICE_URL_APP_3000:?}
-      # When migrating, replace these generated values with the EXISTING keys in Coolify.
+      # Keep these values stable once set so OAuth tokens and analytics fingerprints remain valid.
       BETTER_AUTH_SECRET: ${SERVICE_BASE64_64_APP:?}
       ANALYTICS_FINGERPRINT_KEY: ${SERVICE_BASE64_64_ANALYTICS:?}
       APPROVED_GITHUB_PROVIDER_ID: ${APPROVED_GITHUB_PROVIDER_ID:?}

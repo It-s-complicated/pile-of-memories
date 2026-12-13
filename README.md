@@ -61,8 +61,6 @@ Run `vp run db:tunnel` in a separate terminal before `vp dev`. Local changes the
 board as the deployed app. Keep database integration tests pointed at a disposable database.
 
 Title generation uses the Responses API at `https://opencode.ai/inference/openai/v1/responses`.
-When migrating from Go, set the new key locally and in the deployment environment, then restart or
-redeploy; `OPENCODE_GO_API_KEY` is no longer used.
 
 Svelte Inspector is enabled during `vp dev`. Hold **Alt+X** and hover over an element to see its
 source location; click to open it in your editor, or right-click for the component stack. The
@@ -116,7 +114,7 @@ Saved source links reopen the original card using `?memory=<card UUID>`.
 
 Exploration uses the existing `TYPESAFE_API_KEY` and `OPENCODE_API_KEY`. Nothing is written until
 you save a card, apart from private analytics. Exploration sessions are temporary and close when
-you leave the board. Run migration **0007** before deploying this update.
+you leave the board.
 
 Private analytics now track related-card/reflection runs, latency, token usage, context/result
 counts, draft selection/cancellation, and saved ideas. The database views
@@ -142,10 +140,9 @@ manager, not implicitly by typing into a card. Names are unique across both type
 Renaming or changing a label's type updates assignments on all cards, including archived cards.
 Deleting a label requires confirmation and removes only its assignments, never the cards.
 
-Run `vp run db:migrate` before deploying this feature. Migration 0006 seeds the existing defaults
-and preserves custom labels already assigned to cards; rerunning it does not overwrite edited
-definitions or resurrect deleted defaults. Label changes refresh both labels and card snapshots
-through the existing PostgreSQL notification stream.
+Migration 0006 seeds the default vocabulary and preserves custom labels already assigned to cards;
+rerunning it does not overwrite edited definitions or resurrect deleted defaults. Label changes
+refresh both labels and card snapshots through the existing PostgreSQL notification stream.
 
 ## Authentication
 
@@ -234,20 +231,18 @@ GitHub OAuth callback stays `<BETTER_AUTH_URL>/api/auth/callback/github`.
 The included `Dockerfile` builds without production secrets and installs `psql` for migrations.
 On Coolify, use the app-only `compose.coolify.yaml` to map Coolify's generated service URL and
 secrets to the application's environment variables. PostgreSQL stays a separate Coolify resource.
-Provision the remaining configuration at **runtime only**; when migrating, seed the generated secret
-slots with the existing auth and analytics keys. Direct Dockerfile deployment is also supported
-using the variables in `.env.example` (`DATABASE_SSL` is optional and defaults to `true`). Point both
-`DATABASE_CONNECTION_STRING` and `DATABASE_LISTEN_CONNECTION_STRING` at the direct (session-mode)
-database URL. Set `DATABASE_SSL=false` when the database does not serve TLS, as on Coolify's private
-network.
+Provision the remaining configuration at **runtime only**. Direct Dockerfile deployment is also
+supported using the variables in `.env.example` (`DATABASE_SSL` is optional and defaults to
+`true`). Point both `DATABASE_CONNECTION_STRING` and `DATABASE_LISTEN_CONNECTION_STRING` at the
+direct (session-mode) database URL. Set `DATABASE_SSL=false` when the database does not serve TLS,
+as on Coolify's private network.
 
 The image includes a Node-based health check; curl/wget are not installed. Behind the trusted Coolify
 proxy, set `PROTOCOL_HEADER=x-forwarded-proto` and preserve the public Host header.
 
-See [COOLIFY.md](COOLIFY.md) for the deployment checklist, release-image migration command, and
-**Supabase → Coolify PostgreSQL migration** with a write freeze, data verification, and rollback.
-Move hosting first while keeping Supabase, then move the database separately. Backups are yours
-to arrange; a self-hosted Postgres has no point-in-time recovery unless you build it.
+See [COOLIFY.md](COOLIFY.md) for the Coolify deployment setup, release-image migration command,
+backup guidance, and local SSH tunnel access. Backups are yours to arrange; a self-hosted Postgres
+has no point-in-time recovery unless you configure it.
 
 Run the database integration check **only against a disposable test database**. It truncates cards
 and changes labels; never point it at production or the migrated board:

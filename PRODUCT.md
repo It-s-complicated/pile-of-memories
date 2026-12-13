@@ -24,7 +24,7 @@ Organization reflects card content through tags and topics. AI suggests metadata
 - Capture is description-first: the owner writes text, AI suggests title and tags (editable).
 - Installed Android sharing prefills normal memory capture with text and links. Incoming content survives sign-in in the URL; once capture opens, it follows the same temporary editing and saving flow as any new memory.
 - Cards are read as Markdown and edited (title, text, tags, derived links) in one dialog.
-- Runs on SvelteKit + Svelte Flow canvas, PostgreSQL on Supabase with `LISTEN/NOTIFY` live snapshots and a TanStack DB browser cache backed by SQLite.
+- Runs on SvelteKit + Svelte Flow canvas, self-hosted PostgreSQL on Coolify with `LISTEN/NOTIFY` live snapshots and a TanStack DB browser cache backed by SQLite.
 - AI title suggestions run through TanStack AI → OpenCode Console (Zen), enabled by `OPENCODE_API_KEY`; TypeSafe suggests card kind and labels using `TYPESAFE_API_KEY` and the managed database vocabulary.
 
 ## Current Behavior and Constraints
@@ -48,12 +48,12 @@ Organization reflects card content through tags and topics. AI suggests metadata
 ## Brand Commitments
 
 - The name is **"Pile of Memories"**.
-- Private-by-default and self-directed: own database (Supabase Postgres), own API keys, no public deployment, no accounts beyond the owner.
+- Private-by-default and self-directed: own self-hosted PostgreSQL database on Coolify, own API keys, no public deployment, no accounts beyond the owner.
 
 ## Evidence on Hand
 
 - Working implementation: spatial canvas, memory nodes, tag editor, Markdown rendering, guided placement and cluster reorganization, AI title/tag enrichment, live Postgres-backed sync.
-- Product docs: README.md, GUIDED_MEMORY_PLACEMENT.md, DATABASE_SCHEMA.md, migrations/0001_cards.sql.
+- Product docs: README.md, GUIDED_MEMORY_PLACEMENT.md, DATABASE_SCHEMA.md, COOLIFY.md, migrations/.
 - No testimonials, external users, metrics, or press exist; none may be fabricated.
 
 ## Product Principles

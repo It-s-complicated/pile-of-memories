@@ -39,7 +39,7 @@ definitions are locked during card writes to protect against concurrent renames 
 Catalog rename/type changes cascade to assigned cards in the same transaction. Deleting a label
 removes its assignments while retaining the cards. Both operations update affected cards'
 content-edit timestamps; changing only a description does not. The catalog uses row-level security
-and revokes public/Supabase API-role access; app remote functions require the approved session.
+and revokes `PUBLIC` access; app remote functions require the approved session.
 
 ## Exploration analytics
 
@@ -51,8 +51,8 @@ persistence succeeds; client telemetry cannot report a successful save. A saved 
 once. Session/run IDs connect a reflection, its draft enrichment, and the eventual saved card.
 
 Analytics retain counts and identifiers, without question text, card bodies, generated ideas, or
-provider error payloads. Both tables use row-level security and revoke public/Supabase API-role
-access. Telemetry failures are logged without blocking the interaction.
+provider error payloads. Both tables use row-level security and revoke `PUBLIC` access.
+Telemetry failures are logged without blocking the interaction.
 
 `analytics_ai_exploration_daily` summarizes operation outcomes, latency, and usage.
 `analytics_ai_exploration_funnel` summarizes each session's card additions, drafts, cancellations,
