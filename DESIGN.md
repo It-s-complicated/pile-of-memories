@@ -376,7 +376,7 @@ summary stacks, tags align left, and the list occupies the viewport.
 ### Owner access
 
 A centered archival slip with a typed private-collection kicker, a large
-Archivo title, short explanatory copy, and a full-width inked GitHub sign-in
+Archivo title, short explanatory copy, and a full-width inked Pocket ID sign-in
 button. The button uses mono uppercase type and a 2.8rem minimum height.
 Errors use Cabinet Red; the note below uses muted mono. Keep this access
 treatment consistent with the board's paper, ink, frame, and shadows.

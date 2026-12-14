@@ -1,15 +1,17 @@
 import {
-  APPROVED_GITHUB_PROVIDER_ID,
+  APPROVED_OIDC_SUB,
   BETTER_AUTH_SECRET,
   BETTER_AUTH_URL,
   DATABASE_CONNECTION_STRING,
-  GITHUB_CLIENT_ID,
-  GITHUB_CLIENT_SECRET,
+  OIDC_CLIENT_ID,
+  OIDC_CLIENT_SECRET,
+  OIDC_ISSUER,
 } from "$app/env/private";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
+import { genericOAuth } from "better-auth/plugins";
 import { Pool } from "pg";
-import { isApprovedGitHubAccount } from "./auth-policy";
+import { isApprovedAccount, OIDC_PROVIDER_ID } from "./auth-policy";
 import { databaseSsl } from "./database-options.js";
 
 const pool = new Pool({
@@ -23,29 +25,50 @@ export const auth = betterAuth({
   baseURL: BETTER_AUTH_URL,
   secret: BETTER_AUTH_SECRET,
   database: pool,
-  socialProviders: {
-    github: {
-      clientId: GITHUB_CLIENT_ID,
-      clientSecret: GITHUB_CLIENT_SECRET,
-    },
-  },
+  plugins: [
+    // Pocket ID, the shared passkey OpenID Connect provider. Discovery supplies the endpoints,
+    // issuer and JWKS: the callback's RFC 9207 `iss` must match, and the ID token is verified
+    // (signature, issuer, audience, nonce). PKCE is S256. Callback:
+    // <BETTER_AUTH_URL>/api/auth/callback/pocket-id
+    genericOAuth({
+      config: [
+        {
+          providerId: OIDC_PROVIDER_ID,
+          name: "Pocket ID",
+          clientId: OIDC_CLIENT_ID,
+          clientSecret: OIDC_CLIENT_SECRET,
+          discoveryUrl: `${OIDC_ISSUER}/.well-known/openid-configuration`,
+          pkce: true,
+          // Better Auth needs an email for the user row.
+          scopes: ["openid", "profile", "email"],
+          // First and last name are optional in Pocket ID; the user row needs a name.
+          mapProfileToUser: (profile) => ({
+            name: [profile.name, profile.preferred_username, profile.email].find(
+              (value): value is string => typeof value === "string" && value.trim() !== "",
+            ),
+          }),
+        },
+      ],
+    }),
+  ],
   account: {
     encryptOAuthTokens: true,
-    accountLinking: { enabled: false },
+    // Links the first Pocket ID sign-in to the board's existing user (created by the earlier
+    // GitHub sign-in) when the emails match. Safe because the hook below refuses every account,
+    // linked or new, except the approved subject.
+    accountLinking: {
+      enabled: true,
+      trustedProviders: [OIDC_PROVIDER_ID],
+      requireLocalEmailVerified: false,
+    },
   },
   databaseHooks: {
     account: {
       create: {
         async before(account) {
-          if (
-            !isApprovedGitHubAccount(
-              account.providerId,
-              account.accountId,
-              APPROVED_GITHUB_PROVIDER_ID,
-            )
-          ) {
+          if (!isApprovedAccount(account.providerId, account.accountId, APPROVED_OIDC_SUB)) {
             throw new APIError("FORBIDDEN", {
-              message: "This GitHub account is not approved for this board.",
+              message: "This account is not approved for this board.",
             });
           }
           return { data: account };
@@ -56,11 +79,11 @@ export const auth = betterAuth({
 });
 
 export async function isApprovedUser(userId: string): Promise<boolean> {
-  if (!APPROVED_GITHUB_PROVIDER_ID) return false;
+  if (!APPROVED_OIDC_SUB) return false;
   const result = await pool.query(
     `SELECT 1 FROM account
-     WHERE "userId" = $1 AND "providerId" = 'github' AND "accountId" = $2`,
-    [userId, APPROVED_GITHUB_PROVIDER_ID],
+     WHERE "userId" = $1 AND "providerId" = $2 AND "accountId" = $3`,
+    [userId, OIDC_PROVIDER_ID, APPROVED_OIDC_SUB],
   );
   return result.rowCount === 1;
 }

@@ -35,11 +35,11 @@ export class AccountState implements AccountControls {
     this.authError = "";
     const url = page.shallow?.url ?? page.url;
     const result = await authClient.signIn.social({
-      provider: "github",
+      provider: "pocket-id",
       callbackURL: url.pathname + url.search + url.hash,
     });
     if (result.error) {
-      this.authError = result.error.message ?? "GitHub sign-in failed.";
+      this.authError = result.error.message ?? "Sign-in failed.";
       this.working = false;
     }
   };

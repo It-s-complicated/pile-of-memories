@@ -51,12 +51,12 @@ jobs:
           SERVICE_BASE64_64_ANALYTICS: runtime-test-analytics-key-not-a-secret
           SERVICE_BASE64_64_APP: runtime-test-authentication-key-not-a-secret
           SERVICE_URL_APP_3000: https://runtime.example.invalid
-          APPROVED_GITHUB_PROVIDER_ID: "0"
+          APPROVED_OIDC_SUB: runtime-test
           DATABASE_CONNECTION_STRING: postgresql://memories:container-test@host.docker.internal:5432/memories?sslmode=disable
           DATABASE_LISTEN_CONNECTION_STRING: postgresql://memories:container-test@host.docker.internal:5432/memories?sslmode=disable
           DATABASE_SSL: "false"
-          GITHUB_CLIENT_ID: runtime-test
-          GITHUB_CLIENT_SECRET: runtime-test
+          OIDC_CLIENT_ID: runtime-test
+          OIDC_CLIENT_SECRET: runtime-test
           OPENCODE_API_KEY: runtime-test
           TYPESAFE_API_KEY: runtime-test
         run: |

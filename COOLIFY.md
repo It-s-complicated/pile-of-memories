@@ -40,7 +40,8 @@ Provision the remaining variables at **runtime only**, not build-time:
   internal PostgreSQL URL for the non-superuser application role)
 - `DATABASE_SSL=false` for Coolify's TLS-free private network (keep `true` if TLS is enabled; never
   send unencrypted connections over the public internet)
-- `APPROVED_GITHUB_PROVIDER_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
+- `APPROVED_OIDC_SUB`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (`OIDC_ISSUER` defaults to
+  `https://auth.homelab.einzelmensch.de` in `compose.coolify.yaml`)
 - `OPENCODE_API_KEY`, `TYPESAFE_API_KEY`
 
 Behind Coolify's trusted proxy, `compose.coolify.yaml` sets `PROTOCOL_HEADER=x-forwarded-proto`.
@@ -51,8 +52,9 @@ The image builds without `.env`, production credentials, or database access usin
 values only. Startup rejects missing or invalid runtime variables. Do not put literal `$SERVICE_*`
 references in local `.env` or `docker run --env-file` files: Node and Docker do not expand them.
 
-For preview deployments, use an isolated database and a separate GitHub OAuth App whose callback
-matches the preview URL (`https://PREVIEW_DOMAIN/api/auth/callback/github`). Never point automated
+For preview deployments, use an isolated database and add the preview's callback URL
+(`https://PREVIEW_DOMAIN/api/auth/callback/pocket-id`) to the Pocket ID client, or give previews a
+client of their own. Never point automated
 previews at the production database.
 
 ### Direct Dockerfile alternative
@@ -127,7 +129,7 @@ Use a disposable database (or `vp run db:mock`) for integration tests and schema
 
 ## Verification checklist
 
-- Sign in as the approved GitHub account; confirm other accounts cannot open the board.
+- Sign in as the approved Pocket ID account; confirm other accounts cannot open the board.
 - Create, edit, move, and archive a temporary card, and edit a label; confirm state after reload
   (including in a fresh browser profile so browser cache cannot mask database issues).
 - Open two tabs: edits in one must update the other without reload, including after staying open

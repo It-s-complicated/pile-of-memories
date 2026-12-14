@@ -47,7 +47,7 @@ Memory cards are Svelte Flow nodes with `type === "memory"`.
 - When changing visual design or background cluster labels, read [DESIGN.md](DESIGN.md).
 - When changing persistence or schema, read [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) and [README.md — Browser cache](README.md#browser-cache).
 - When running locally, configuring authentication, or deploying, read [README.md — Development](README.md#development), [Authentication](README.md#authentication), and [Deployment](README.md#deployment).
-- When adding or changing a request to an external service (GitHub, OpenCode, TypeSafe), update its mock in `src/mocks`; read [README.md — Mock mode](README.md#mock-mode).
+- When adding or changing a request to an external service (Pocket ID, OpenCode, TypeSafe), update its mock in `src/mocks`; read [README.md — Mock mode](README.md#mock-mode).
 - For Coolify deployment, migrations, and local access to the Coolify database, read [COOLIFY.md](COOLIFY.md).
 - When deciding product scope, read [PRODUCT.md](PRODUCT.md), which separates current behavior from future direction.
 
@@ -76,7 +76,7 @@ Docs are local at `node_modules/vite-plus/docs` or online at https://viteplus.de
 
 ## Auth for local development
 
-Prefer mock mode when the task needs neither the real board nor real model output: run `vp run db:mock`, then `vp run dev:mock`, and "Continue with GitHub" signs in without an account.
+Prefer mock mode when the task needs neither the real board nor real model output: run `vp run db:mock`, then `vp run dev:mock`, and "Continue with Pocket ID" signs in without an account.
 
 To pass the auth check against the real services: with the agent browser open a browser that the user can access and log in to.
 

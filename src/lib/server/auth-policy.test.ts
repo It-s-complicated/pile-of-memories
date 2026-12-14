@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isApprovedGitHubAccount } from "./auth-policy";
+import { isApprovedAccount } from "./auth-policy";
 
-describe("GitHub account admission", () => {
-  it("allows only the configured GitHub provider account", () => {
-    expect(isApprovedGitHubAccount("github", "123", "123")).toBe(true);
-    expect(isApprovedGitHubAccount("github", "456", "123")).toBe(false);
-    expect(isApprovedGitHubAccount("google", "123", "123")).toBe(false);
-    expect(isApprovedGitHubAccount("github", "123", undefined)).toBe(false);
+describe("account admission", () => {
+  it("allows only the configured Pocket ID subject", () => {
+    expect(isApprovedAccount("pocket-id", "user-1", "user-1")).toBe(true);
+    expect(isApprovedAccount("pocket-id", "user-2", "user-1")).toBe(false);
+    expect(isApprovedAccount("github", "user-1", "user-1")).toBe(false);
+    expect(isApprovedAccount("pocket-id", "user-1", undefined)).toBe(false);
+    expect(isApprovedAccount("pocket-id", "user-1", "")).toBe(false);
   });
 });

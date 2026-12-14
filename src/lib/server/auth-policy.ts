@@ -1,7 +1,10 @@
-export function isApprovedGitHubAccount(
+/** Better Auth's provider ID for Pocket ID; also the last segment of the callback URL. */
+export const OIDC_PROVIDER_ID = "pocket-id";
+
+export function isApprovedAccount(
   providerId: string,
   accountId: string,
-  approvedAccountId: string | undefined,
+  approvedSubject: string | undefined,
 ): boolean {
-  return providerId === "github" && !!approvedAccountId && accountId === approvedAccountId;
+  return providerId === OIDC_PROVIDER_ID && !!approvedSubject && accountId === approvedSubject;
 }
