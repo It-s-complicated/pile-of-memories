@@ -1,5 +1,5 @@
 import type { RequestEvent } from "@sveltejs/kit";
-import { github } from "better-auth/social-providers";
+import { genericOAuth } from "better-auth/plugins";
 import { beforeAll, expect, it, vi } from "vite-plus/test";
 import type { Card } from "#lib/card.js";
 import type { LabelDefinition } from "#lib/labels.js";
@@ -8,8 +8,10 @@ import { generateReflection, suggestRelatedCards } from "#lib/server/exploration
 import { withMockedServices } from "./server.js";
 
 const env = vi.hoisted(() => ({ database: "postgresql://mock@127.0.0.1/board_mock" }));
+const ISSUER = "https://auth.pile-of-memories.test";
 vi.mock("$app/env/private", () => ({
-  APPROVED_GITHUB_PROVIDER_ID: "1",
+  APPROVED_OIDC_SUB: "owner-sub",
+  OIDC_ISSUER: "https://auth.pile-of-memories.test",
   OPENCODE_API_KEY: "mock",
   TYPESAFE_API_KEY: "mock",
   get DATABASE_CONNECTION_STRING() {
@@ -18,8 +20,8 @@ vi.mock("$app/env/private", () => ({
 }));
 
 const AUTHORIZE_URL =
-  "https://github.com/login/oauth/authorize?client_id=mock&state=abc" +
-  "&redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fapi%2Fauth%2Fcallback%2Fgithub";
+  `${ISSUER}/authorize?client_id=mock&state=abc` +
+  "&redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fapi%2Fauth%2Fcallback%2Fpocket-id";
 
 function card(index: number, title: string, body: string): Card {
   return {
@@ -92,24 +94,39 @@ it("reflects on the selected cards and cites only them", async () => {
   expect(reflection.ideas[0]?.sourceIds).toEqual(cards.map(({ id }) => id));
 });
 
-it("signs in as the approved GitHub account", async () => {
-  const provider = github({ clientId: "mock", clientSecret: "mock" });
+it("signs in as the approved Pocket ID account", async () => {
+  const plugin = genericOAuth({
+    config: [
+      {
+        providerId: "pocket-id",
+        clientId: "mock",
+        clientSecret: "mock",
+        discoveryUrl: `${ISSUER}/.well-known/openid-configuration`,
+        pkce: true,
+        scopes: ["openid", "profile", "email"],
+      },
+    ],
+  });
+  const init = await plugin.init({ socialProviders: [], logger: console } as never);
+  const provider = init.context.socialProviders[0]!;
   const tokens = await provider.validateAuthorizationCode({
     code: "mock-code",
-    redirectURI: "http://localhost:5173/api/auth/callback/github",
+    codeVerifier: "mock-verifier",
+    redirectURI: "http://localhost:5173/api/auth/callback/pocket-id",
   });
 
   const account = await provider.getUserInfo(tokens!);
 
-  expect(account?.data.id).toBe(1);
+  expect(provider.issuer).toBe(ISSUER);
+  expect(account?.data).toMatchObject({ sub: "owner-sub" });
   expect(account?.user).toMatchObject({ name: "Mock Owner", emailVerified: true });
 });
 
-it("sends a sign-in straight to the app's callback instead of GitHub", async () => {
+it("sends a sign-in straight to the app's callback instead of Pocket ID", async () => {
   const response = await request(handle, "/api/auth/sign-in/social");
 
   expect(await response.json()).toEqual({
-    url: "http://localhost:5173/api/auth/callback/github?code=mock-code&state=abc",
+    url: `http://localhost:5173/api/auth/callback/pocket-id?code=mock-code&state=abc&iss=${encodeURIComponent(ISSUER)}`,
     redirect: true,
   });
   expect(response.headers.getSetCookie()).toEqual(["state=abc"]);

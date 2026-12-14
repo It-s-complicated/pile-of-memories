@@ -20,7 +20,7 @@ Organization reflects card content through tags and topics. AI suggests metadata
 
 ## Operating Context
 
-- Single-user, private instance protected by Better Auth with GitHub; only the configured approved account can access the board, exports, and remote functions.
+- Single-user, private instance protected by Better Auth with Pocket ID (OpenID Connect, passkeys); only the configured approved account can access the board, exports, and remote functions.
 - Capture is description-first: the owner writes text, AI suggests title and tags (editable).
 - Installed Android sharing prefills normal memory capture with text and links. Incoming content survives sign-in in the URL; once capture opens, it follows the same temporary editing and saving flow as any new memory.
 - Cards are read as Markdown and edited (title, text, tags, derived links) in one dialog.

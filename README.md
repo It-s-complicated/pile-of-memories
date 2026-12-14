@@ -79,7 +79,7 @@ vp run dev:mock  # in a second terminal
 MSW answers every external HTTP request the server makes. A request without a mock fails instead of
 leaving the machine.
 
-- **GitHub:** "Continue with GitHub" signs in at once as the approved mock account.
+- **Pocket ID:** "Continue with Pocket ID" signs in at once as the approved mock account.
 - **OpenCode:** a title is the memory's first line. A reflection is a fixed text that cites the
   selected cards.
 - **TypeSafe:** a label is suggested when its name appears in the memory. The card type is the
@@ -146,13 +146,23 @@ refresh both labels and card snapshots through the existing PostgreSQL notificat
 
 ## Authentication
 
-The board uses Better Auth with GitHub and admits one account. Configure `BETTER_AUTH_SECRET`,
-`BETTER_AUTH_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and the approved account's stable
-numeric GitHub ID in `APPROVED_GITHUB_PROVIDER_ID`. The GitHub OAuth callback is:
+The board uses Better Auth with [Pocket ID](https://pocket-id.org), the shared passkey OpenID
+Connect provider at `https://auth.homelab.einzelmensch.de`, through Better Auth's `genericOAuth`
+plugin, and admits one account. Configure `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `OIDC_ISSUER`
+(no trailing slash), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and the approved account's Pocket ID
+user ID (the `sub` claim) in `APPROVED_OIDC_SUB`.
+
+Discovery supplies the endpoints and keys: the callback's RFC 9207 `iss` must match the issuer, the
+ID token is verified against the provider's JWKS (signature, issuer, audience, nonce), and PKCE is
+S256. In Pocket ID, create a confidential client with PKCE, allow only a group holding your user
+(for example `app:memories`), and use this callback URL:
 
 ```text
-<BETTER_AUTH_URL>/api/auth/callback/github
+<BETTER_AUTH_URL>/api/auth/callback/pocket-id
 ```
+
+The first Pocket ID sign-in links to the board's existing user when the emails match (sessions from
+the earlier GitHub sign-in stop working). Only the approved subject can be linked or created.
 
 Every card and enrichment remote function requires the approved session. The board itself remains a
 single shared dataset without ownership columns.
@@ -183,7 +193,7 @@ refresh the local replica. Browser storage can be evicted; PostgreSQL remains th
 
 The web app manifest supports home-screen installation and a **New memory** shortcut at
 `/?action=new-memory`. The + button uses the same URL with shallow navigation; browser Back closes
-capture and Forward reopens it. Direct launches return to the board on Back, and GitHub sign-in
+capture and Forward reopens it. Direct launches return to the board on Back, and sign-in
 preserves the capture URL. Reloading or closing capture discards its unsaved draft.
 
 ### Receive shared text and links
@@ -194,7 +204,7 @@ app's Share sheet. Shared titles, text, and links open in the existing capture d
 Creation uses the normal placement and reorganization preview. Files and images are not accepted.
 
 Shared content prefills the normal capture dialog. The incoming parameters remain in the URL through
-GitHub sign-in, then are removed when the dialog opens. Editing, review, saving, and cancellation work
+sign-in, then are removed when the dialog opens. Editing, review, saving, and cancellation work
 as they do for any new memory. Reloading or closing capture discards unsaved content. Shares over the
 8,000-character capture limit stay intact for editing and must be shortened before continuing.
 
@@ -226,7 +236,7 @@ a server restart.
 
 `vp build` writes a standalone Node server to `build/`. Run it with `node build` (or
 `vp run start`). `PORT` defaults to 3000, `BETTER_AUTH_URL` must match the public origin, and the
-GitHub OAuth callback stays `<BETTER_AUTH_URL>/api/auth/callback/github`.
+Pocket ID callback stays `<BETTER_AUTH_URL>/api/auth/callback/pocket-id`.
 
 The included `Dockerfile` builds without production secrets and installs `psql` for migrations.
 On Coolify, use the app-only `compose.coolify.yaml` to map Coolify's generated service URL and

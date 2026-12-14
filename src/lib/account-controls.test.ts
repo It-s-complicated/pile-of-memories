@@ -47,7 +47,7 @@ it.each([false, true])(
     await new AccountState(vi.fn()).signIn();
 
     expect(signIn).toHaveBeenCalledExactlyOnceWith({
-      provider: "github",
+      provider: "pocket-id",
       callbackURL: source.pathname + source.search + source.hash,
     });
     const callback = signIn.mock.calls[0][0].callbackURL;

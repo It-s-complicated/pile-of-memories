@@ -18,7 +18,7 @@ const boardHandle: Handle = async ({ event, resolve }) => {
   return svelteKitHandler({ event, resolve, auth, building });
 };
 
-// `vp run dev:mock` answers GitHub, OpenCode and TypeSafe locally. The app is otherwise unaware
+// `vp run dev:mock` answers Pocket ID, OpenCode and TypeSafe locally. The app is otherwise unaware
 // of it: everything mock-related lives in src/mocks and is left out of production builds.
 export const handle: Handle =
   import.meta.env.MODE === "mock"

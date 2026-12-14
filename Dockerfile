@@ -14,14 +14,15 @@ RUN pnpm install --frozen-lockfile
 # SvelteKit's route analysis evaluates server modules. Supply synthetic values for this
 # command only; real configuration is validated again when the runtime starts.
 RUN ANALYTICS_FINGERPRINT_KEY=build-only-analytics-key-not-a-secret \
-	APPROVED_GITHUB_PROVIDER_ID=0 \
+	APPROVED_OIDC_SUB=build-only \
 	BETTER_AUTH_SECRET=build-only-authentication-key-not-a-secret \
 	BETTER_AUTH_URL=http://localhost:3000 \
 	DATABASE_CONNECTION_STRING=postgresql://build:build@127.0.0.1:5432/build \
 	DATABASE_LISTEN_CONNECTION_STRING=postgresql://build:build@127.0.0.1:5432/build \
 	DATABASE_SSL=false \
-	GITHUB_CLIENT_ID=build-only \
-	GITHUB_CLIENT_SECRET=build-only \
+	OIDC_CLIENT_ID=build-only \
+	OIDC_CLIENT_SECRET=build-only \
+	OIDC_ISSUER=https://build-only.invalid \
 	OPENCODE_API_KEY=build-only \
 	TYPESAFE_API_KEY=build-only \
 	pnpm build

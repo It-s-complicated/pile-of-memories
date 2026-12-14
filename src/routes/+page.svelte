@@ -36,17 +36,17 @@
       <p class="catalog-label">Private collection · owner access</p>
       <h1 id="access-title">Pile of Memories</h1>
       <p class="access-copy">
-        This drawer belongs to one collector. Continue with the approved GitHub account to open it.
+        This drawer belongs to one collector. Continue with the approved Pocket ID account to open it.
       </p>
       <button class="card-button login-button" type="button" onclick={account.signIn} disabled={account.working}>
-        {account.working ? "Redirecting…" : "Continue with GitHub"}
+        {account.working ? "Redirecting…" : "Continue with Pocket ID"}
       </button>
       {#if account.authError}
         <p class="access-error" role="alert">
           {account.authError}
         </p>
       {/if}
-      <p class="catalog-label access-note">No other GitHub account can access this board.</p>
+      <p class="catalog-label access-note">No other account can access this board.</p>
     </section>
   </main>
 {/if}
