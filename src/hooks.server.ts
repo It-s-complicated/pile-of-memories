@@ -2,10 +2,23 @@ import { building } from "$app/env";
 import type { Handle } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import { auth, isApprovedUser } from "#lib/server/auth.js";
+import {
+  PROTECTED_RESOURCE_METADATA_PATHS,
+  protectedResourceMetadataResponse,
+} from "#lib/server/mcp-auth.js";
 
 const boardHandle: Handle = async ({ event, resolve }) => {
   event.locals.session = null;
   event.locals.user = null;
+
+  if (PROTECTED_RESOURCE_METADATA_PATHS.has(event.url.pathname)) {
+    return protectedResourceMetadataResponse(event.request);
+  }
+
+  // `/api/mcp` uses OAuth 2.1 Bearer tokens exclusively and never honors browser cookies.
+  if (event.url.pathname === "/api/mcp") {
+    return resolve(event);
+  }
 
   if (!building) {
     const session = await auth.api.getSession({ headers: event.request.headers });

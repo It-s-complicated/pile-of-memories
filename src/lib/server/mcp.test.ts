@@ -1,0 +1,370 @@
+import type { AuthInfo } from "@modelcontextprotocol/server";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Card, CardChanges, CardInput } from "#lib/card.js";
+import type { LabelInput, ManagedLabel } from "#lib/labels.js";
+
+vi.mock("$app/env/private", () => ({
+  DATABASE_CONNECTION_STRING: "postgresql://test",
+  DATABASE_SSL: "false",
+  OIDC_ISSUER: "https://auth.example.test",
+  MCP_OAUTH_ISSUER: undefined,
+  MCP_RESOURCE_URI: undefined,
+  MCP_OAUTH_ALLOWED_SUBS: undefined,
+  MCP_DEV_BYPASS: "false",
+}));
+
+import { createMemoriesMcpHandler } from "./mcp";
+import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth";
+
+const RESOURCE_URI = "https://memories.example.test/api/mcp";
+const METADATA_URL = "https://memories.example.test/.well-known/oauth-protected-resource/api/mcp";
+const CARD_1_ID = "00000000-0000-4000-8000-000000000001";
+const CARD_2_ID = "00000000-0000-4000-8000-000000000002";
+const CARD_NEW_ID = "00000000-0000-4000-8000-000000000003";
+
+function makeAuth(scopes: string[], clientId = "openmausbot"): AuthInfo {
+  return {
+    token: "test-token",
+    clientId,
+    scopes,
+    expiresAt: Math.floor(Date.now() / 1000) + 600,
+    resource: new URL(RESOURCE_URI),
+    resourceMetadataUrl: METADATA_URL,
+    extra: { sub: "user-1" },
+  };
+}
+
+async function rpcCall(
+  handler: ReturnType<typeof createMemoriesMcpHandler>,
+  body: Record<string, unknown>,
+  authInfo: AuthInfo,
+) {
+  const response = await handler.fetch(
+    new Request(RESOURCE_URI, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...body }),
+    }),
+    { authInfo },
+  );
+  const raw = await response.text();
+  let parsed: unknown = null;
+  if (response.headers.get("content-type")?.includes("text/event-stream")) {
+    const dataLine = raw
+      .split("\n")
+      .find((line) => line.startsWith("data: "))
+      ?.slice("data: ".length);
+    parsed = dataLine ? JSON.parse(dataLine) : null;
+  } else if (raw) {
+    parsed = JSON.parse(raw);
+  }
+  return { response, parsed };
+}
+
+function parseToolJson(rpcResponse: unknown): Record<string, unknown> {
+  const result = (
+    rpcResponse as { result: { content: Array<{ text: string }>; isError?: boolean } }
+  ).result;
+  expect(result.isError).not.toBe(true);
+  return JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+}
+
+describe("Pile of Memories MCP server", () => {
+  let cards: Card[];
+  let labels: ManagedLabel[];
+  let insertCard: ReturnType<typeof vi.fn<(card: CardInput) => Promise<Card>>>;
+  let updateCard: ReturnType<
+    typeof vi.fn<(id: string, changes: CardChanges) => Promise<Card | null>>
+  >;
+  let createLabel: ReturnType<typeof vi.fn<(label: LabelInput) => Promise<ManagedLabel>>>;
+  let handler: ReturnType<typeof createMemoriesMcpHandler>;
+
+  beforeEach(() => {
+    cards = [
+      {
+        id: CARD_1_ID,
+        kind: "memory",
+        title: "Homelab Pocket ID",
+        body: "Passkey OIDC provider at https://auth.example.test",
+        position: { x: 0, y: 0 },
+        tags: ["Project"],
+        topics: ["hosting"],
+        links: ["https://auth.example.test/"],
+        archived: false,
+        createdAt: "2026-12-10T10:00:00.000Z",
+        updatedAt: "2026-12-12T10:00:00.000Z",
+      },
+      {
+        id: CARD_2_ID,
+        kind: "idea",
+        title: "Old archived sketch",
+        body: "Archived draft",
+        position: { x: 400, y: 0 },
+        tags: ["Project"],
+        topics: ["ai"],
+        links: [],
+        archived: true,
+        createdAt: "2026-12-01T10:00:00.000Z",
+        updatedAt: "2026-12-02T10:00:00.000Z",
+      },
+    ];
+    labels = [
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        name: "Project",
+        kind: "tag",
+        description: "Projects",
+        usageCount: 2,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000011",
+        name: "hosting",
+        kind: "topic",
+        description: "Self-hosting",
+        usageCount: 1,
+      },
+    ];
+
+    insertCard = vi.fn(async (input: CardInput) => {
+      const created: Card = {
+        ...input,
+        links: [],
+        createdAt: "2026-12-15T00:00:00.000Z",
+        updatedAt: "2026-12-15T00:00:00.000Z",
+      };
+      cards.push(created);
+      return created;
+    });
+
+    updateCard = vi.fn(async (id: string, changes: CardChanges) => {
+      const index = cards.findIndex((item) => item.id === id);
+      if (index === -1) return null;
+      const updated: Card = {
+        ...cards[index]!,
+        ...changes,
+        updatedAt: "2026-12-15T01:00:00.000Z",
+      };
+      cards[index] = updated;
+      return updated;
+    });
+
+    createLabel = vi.fn(async (input: LabelInput) => {
+      const created: ManagedLabel = {
+        id: "00000000-0000-4000-8000-000000000099",
+        ...input,
+        usageCount: 0,
+      };
+      labels.push(created);
+      return created;
+    });
+
+    handler = createMemoriesMcpHandler({
+      listCards: async () => cards,
+      listLabels: async () => labels,
+      insertCard,
+      updateCard,
+      createLabel,
+      generateId: () => CARD_NEW_ID,
+    });
+  });
+
+  it("lists all 6 tools with safe annotations and exposes no hard-delete tools", async () => {
+    const { response, parsed } = await rpcCall(
+      handler,
+      { method: "tools/list" },
+      makeAuth([MCP_READ_SCOPE]),
+    );
+    expect(response.status).toBe(200);
+
+    const tools = (
+      parsed as {
+        result: { tools: Array<{ name: string; annotations?: Record<string, boolean> }> };
+      }
+    ).result.tools;
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "list_memories",
+      "get_memory",
+      "list_labels",
+      "create_memory",
+      "update_memory",
+      "create_label",
+    ]);
+    for (const tool of tools) {
+      expect(tool.annotations?.destructiveHint).toBe(false);
+    }
+  });
+
+  it("filters list_memories by archived/kinds/tags/topics/query and fetches single cards & labels", async () => {
+    const readAuth = makeAuth([MCP_READ_SCOPE]);
+
+    const active = parseToolJson(
+      (
+        await rpcCall(
+          handler,
+          { method: "tools/call", params: { name: "list_memories", arguments: {} } },
+          readAuth,
+        )
+      ).parsed,
+    );
+    expect(active.total).toBe(1);
+    expect((active.memories as Card[])[0]?.id).toBe(CARD_1_ID);
+
+    const allWithQuery = parseToolJson(
+      (
+        await rpcCall(
+          handler,
+          {
+            method: "tools/call",
+            params: {
+              name: "list_memories",
+              arguments: { archived: "all", kinds: ["idea"], query: "sketch" },
+            },
+          },
+          readAuth,
+        )
+      ).parsed,
+    );
+    expect(allWithQuery.total).toBe(1);
+    expect((allWithQuery.memories as Card[])[0]?.id).toBe(CARD_2_ID);
+
+    const fetched = parseToolJson(
+      (
+        await rpcCall(
+          handler,
+          { method: "tools/call", params: { name: "get_memory", arguments: { id: CARD_1_ID } } },
+          readAuth,
+        )
+      ).parsed,
+    );
+    expect((fetched.memory as Card).title).toBe("Homelab Pocket ID");
+
+    const topicsOnly = parseToolJson(
+      (
+        await rpcCall(
+          handler,
+          { method: "tools/call", params: { name: "list_labels", arguments: { kind: "topic" } } },
+          readAuth,
+        )
+      ).parsed,
+    );
+    expect(topicsOnly.count).toBe(1);
+    expect((topicsOnly.labels as ManagedLabel[])[0]?.name).toBe("hosting");
+  });
+
+  it("auto-places newly created memories without overlapping existing cards and merges tags/topics on partial update", async () => {
+    const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+
+    const createdRes = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: {
+          name: "create_memory",
+          arguments: {
+            title: "MCP OAuth notes",
+            body: "Uses RFC 9728 and Pocket ID",
+            tags: ["Project"],
+            topics: ["hosting"],
+          },
+        },
+      },
+      rwAuth,
+    );
+    const created = parseToolJson(createdRes.parsed).memory as Card;
+    expect(created.id).toBe(CARD_NEW_ID);
+    // Placed near the matching card without colliding at (0, 0).
+    expect(created.position).not.toEqual({ x: 0, y: 0 });
+
+    // Partial label update (only topics provided) keeps existing tags so cardChangesSchema passes.
+    const updatedRes = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: {
+          name: "update_memory",
+          arguments: { id: CARD_1_ID, topics: ["ai"], archived: true },
+        },
+      },
+      rwAuth,
+    );
+    const updated = parseToolJson(updatedRes.parsed).memory as Card;
+    expect(updated.tags).toEqual(["Project"]);
+    expect(updated.topics).toEqual(["ai"]);
+    expect(updated.archived).toBe(true);
+    expect(updateCard).toHaveBeenCalledWith(CARD_1_ID, {
+      tags: ["Project"],
+      topics: ["ai"],
+      archived: true,
+    });
+  });
+
+  it("maps Postgres 23503 FK errors on cards and 23505 duplicate errors on labels to actionable messages", async () => {
+    const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+    insertCard.mockRejectedValueOnce(Object.assign(new Error("fk violation"), { code: "23503" }));
+
+    const fkRes = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: {
+          name: "create_memory",
+          arguments: { title: "Bad tag", tags: ["nonexistent"] },
+        },
+      },
+      rwAuth,
+    );
+    const fkResult = (
+      fkRes.parsed as { result: { isError?: boolean; content: Array<{ text: string }> } }
+    ).result;
+    expect(fkResult.isError).toBe(true);
+    expect(fkResult.content[0]?.text).toContain("list_labels");
+    expect(fkResult.content[0]?.text).toContain("create_label");
+
+    createLabel.mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "23505" }));
+    const dupRes = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: {
+          name: "create_label",
+          arguments: { name: "Project", kind: "tag" },
+        },
+      },
+      rwAuth,
+    );
+    const dupResult = (
+      dupRes.parsed as { result: { isError?: boolean; content: Array<{ text: string }> } }
+    ).result;
+    expect(dupResult.isError).toBe(true);
+    expect(dupResult.content[0]?.text).toContain("already exists");
+  });
+
+  it("challenges writes with 403 insufficient_scope when token only has memories:read, and vice versa", async () => {
+    const readOnly = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: { name: "create_label", arguments: { name: "mcp", kind: "topic" } },
+      },
+      makeAuth([MCP_READ_SCOPE]),
+    );
+    expect(readOnly.response.status).toBe(403);
+    const writeHeader = readOnly.response.headers.get("www-authenticate") ?? "";
+    expect(writeHeader).toContain('error="insufficient_scope"');
+    expect(writeHeader).toContain(`scope="${MCP_READ_SCOPE} ${MCP_WRITE_SCOPE}"`);
+    expect(writeHeader).toContain(`resource_metadata="${METADATA_URL}"`);
+
+    const writeOnly = await rpcCall(
+      handler,
+      { method: "tools/call", params: { name: "list_memories", arguments: {} } },
+      makeAuth([MCP_WRITE_SCOPE]),
+    );
+    expect(writeOnly.response.status).toBe(403);
+    const readHeader = writeOnly.response.headers.get("www-authenticate") ?? "";
+    expect(readHeader).toContain('error="insufficient_scope"');
+    expect(readHeader).toContain(`scope="${MCP_READ_SCOPE}"`);
+  });
+});
