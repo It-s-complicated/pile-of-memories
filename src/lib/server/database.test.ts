@@ -5,15 +5,20 @@ vi.mock("postgres", () => ({ default: () => sql }));
 vi.mock("$app/env/private", () => ({ DATABASE_CONNECTION_STRING: "test", DATABASE_SSL: "true" }));
 
 import {
+  CardValidationError,
+  findCard,
+  insertAutoPlacedCard,
   insertCard,
   listCards,
   getBoardSnapshot,
+  patchCard,
   updateLabel,
   deleteLabel,
   recordEnrichmentAttemptFailed,
   recordEnrichmentAttemptSucceeded,
   updateCard,
 } from "./database";
+import { MAX_LABELS } from "../labels";
 
 it("reads export cards and vocabulary on the same repeatable-read connection", async () => {
   sql.mockReset();
@@ -191,4 +196,136 @@ it("replaces completed attempt fields when switching between success and failure
 
   await recordEnrichmentAttemptSucceeded(attempt);
   expectWrite(succeededRow);
+});
+
+it("finds a single card by id", async () => {
+  sql.mockReset();
+  const id = "00000000-0000-4000-8000-000000000001";
+  const row = {
+    id,
+    kind: "memory" as const,
+    title: "Single lookup",
+    body: "Body",
+    x: 10,
+    y: 20,
+    tags: ["Project"],
+    topics: ["AI"],
+    archived: false,
+    created_at: new Date("2026-01-01T00:00:00.000Z"),
+    updated_at: new Date("2026-01-01T00:00:00.000Z"),
+  };
+  sql.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+
+  await expect(findCard(id)).resolves.toMatchObject({
+    id,
+    title: "Single lookup",
+    position: { x: 10, y: 20 },
+  });
+  expect(sql.mock.calls[0][0].join("")).toContain("SELECT * FROM cards WHERE id =");
+  await expect(findCard(id)).resolves.toBeNull();
+});
+
+it("locks the card row inside a transaction for partial label patches and validates MAX_LABELS", async () => {
+  sql.mockReset();
+  sql.begin.mockReset();
+  const id = "00000000-0000-4000-8000-000000000001";
+  const existingRow = {
+    id,
+    kind: "memory" as const,
+    title: "Existing",
+    body: "",
+    x: 0,
+    y: 0,
+    tags: ["Project"],
+    topics: ["Hosting"],
+    archived: false,
+    created_at: new Date("2026-01-01T00:00:00.000Z"),
+    updated_at: new Date("2026-01-01T00:00:00.000Z"),
+  };
+  const updatedRow = { ...existingRow, topics: ["AI"] };
+
+  const transaction = vi
+    .fn()
+    .mockResolvedValueOnce([existingRow])
+    .mockReturnValueOnce("set clause")
+    .mockResolvedValueOnce([updatedRow]);
+  sql.begin.mockImplementationOnce((work) => work(transaction));
+
+  const updated = await patchCard(id, { topics: ["AI"] });
+  expect(updated).toMatchObject({ id, tags: ["Project"], topics: ["AI"] });
+  expect(sql.begin).toHaveBeenCalledTimes(1);
+  expect(transaction.mock.calls[0][0].join("")).toContain("FOR UPDATE");
+  expect(transaction.mock.calls[1][0]).toEqual({
+    tags: ["Project"],
+    topics: ["AI"],
+    updated_at: expect.any(Date),
+  });
+  expect(transaction.mock.calls[2][0].join("")).toContain("UPDATE cards SET");
+
+  // Rejects when merged tags + topics exceed MAX_LABELS without executing UPDATE.
+  const overflowingRow = {
+    ...existingRow,
+    tags: Array.from({ length: MAX_LABELS }, (_, index) => `tag-${index}`),
+  };
+  const overflowTx = vi.fn().mockResolvedValueOnce([overflowingRow]);
+  sql.begin.mockImplementationOnce((work) => work(overflowTx));
+
+  await expect(patchCard(id, { topics: ["one-too-many"] })).rejects.toBeInstanceOf(
+    CardValidationError,
+  );
+  expect(overflowTx).toHaveBeenCalledTimes(1);
+});
+
+it("serializes auto-placed card inserts behind a transaction advisory lock", async () => {
+  sql.mockReset();
+  sql.begin.mockReset();
+  const existingRow = {
+    id: "00000000-0000-4000-8000-000000000001",
+    kind: "memory" as const,
+    title: "Existing",
+    body: "",
+    x: 0,
+    y: 0,
+    tags: ["Project"],
+    topics: [],
+    archived: false,
+    created_at: new Date("2026-01-01T00:00:00.000Z"),
+    updated_at: new Date("2026-01-01T00:00:00.000Z"),
+  };
+  const createdRow = {
+    ...existingRow,
+    id: "00000000-0000-4000-8000-000000000002",
+    title: "Auto placed",
+    x: 320,
+    y: 40,
+  };
+
+  const transaction = vi
+    .fn()
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([existingRow])
+    .mockResolvedValueOnce([createdRow]);
+  sql.begin.mockImplementationOnce((work) => work(transaction));
+
+  const computePosition = vi.fn(() => ({ x: 320, y: 40 }));
+  const created = await insertAutoPlacedCard(
+    {
+      id: createdRow.id,
+      kind: "memory",
+      title: "Auto placed",
+      body: "",
+      tags: ["Project"],
+      topics: [],
+      archived: false,
+    },
+    computePosition,
+  );
+
+  expect(created).toMatchObject({ id: createdRow.id, position: { x: 320, y: 40 } });
+  expect(computePosition).toHaveBeenCalledWith([
+    expect.objectContaining({ id: existingRow.id, position: { x: 0, y: 0 } }),
+  ]);
+  expect(transaction.mock.calls[0][0].join("")).toContain("pg_advisory_xact_lock");
+  expect(transaction.mock.calls[1][0].join("")).toContain("FROM cards");
+  expect(transaction.mock.calls[2][0].join("")).toContain("INSERT INTO cards");
 });

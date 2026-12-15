@@ -1,16 +1,28 @@
 import type { RequestEvent } from "@sveltejs/kit";
 import { genericOAuth } from "better-auth/plugins";
+import { generateKeyPair, SignJWT } from "jose";
 import { beforeAll, expect, it, vi } from "vite-plus/test";
 import type { Card } from "#lib/card.js";
 import type { LabelDefinition } from "#lib/labels.js";
 import { enrichMemory } from "#lib/server/enrichment.js";
 import { generateReflection, suggestRelatedCards } from "#lib/server/exploration.js";
+import {
+  authenticateMcpRequest,
+  getMcpAuthMode,
+  MCP_READ_SCOPE,
+  MCP_WRITE_SCOPE,
+} from "#lib/server/mcp-auth.js";
+import { signMockAccessToken } from "./pocket-id.js";
 import { withMockedServices } from "./server.js";
 
 const env = vi.hoisted(() => ({ database: "postgresql://mock@127.0.0.1/board_mock" }));
 const ISSUER = "https://auth.pile-of-memories.test";
 vi.mock("$app/env/private", () => ({
   APPROVED_OIDC_SUB: "owner-sub",
+  MCP_DEV_BYPASS: "false",
+  MCP_OAUTH_ALLOWED_SUBS: undefined,
+  MCP_OAUTH_ISSUER: undefined,
+  MCP_RESOURCE_URI: undefined,
   OIDC_ISSUER: "https://auth.pile-of-memories.test",
   OPENCODE_API_KEY: "mock",
   TYPESAFE_API_KEY: "mock",
@@ -120,6 +132,50 @@ it("signs in as the approved Pocket ID account", async () => {
   expect(provider.issuer).toBe(ISSUER);
   expect(account?.data).toMatchObject({ sub: "owner-sub" });
   expect(account?.user).toMatchObject({ name: "Mock Owner", emailVerified: true });
+});
+
+it("verifies MCP access tokens against the mocked Pocket ID JWKS endpoint", async () => {
+  const resourceUri = "http://localhost:5173/api/mcp";
+  const mode = getMcpAuthMode({ OIDC_ISSUER: ISSUER, MCP_RESOURCE_URI: resourceUri }, false);
+  const token = await signMockAccessToken({ audience: resourceUri });
+
+  // Omit `keys` so `authenticateMcpRequest` fetches `${ISSUER}/.well-known/jwks.json` via
+  // `createRemoteJWKSet` against the MSW mock.
+  const auth = await authenticateMcpRequest(
+    new Request(resourceUri, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    { mode },
+  );
+
+  expect(auth).not.toBeInstanceOf(Response);
+  if (auth instanceof Response) return;
+  expect(auth.clientId).toBe("mock-mcp-client");
+  expect(auth.scopes).toEqual([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+  expect(auth.extra).toEqual({ sub: "owner-sub" });
+
+  const { privateKey: foreignKey } = await generateKeyPair("ES256");
+  const forged = await new SignJWT({
+    sub: "owner-sub",
+    client_id: "mock-mcp-client",
+    scope: MCP_READ_SCOPE,
+  })
+    .setProtectedHeader({ alg: "ES256", typ: "at+jwt", kid: "mock-pocket-id-key-1" })
+    .setIssuer(ISSUER)
+    .setAudience(resourceUri)
+    .setExpirationTime("10m")
+    .sign(foreignKey);
+
+  const rejected = await authenticateMcpRequest(
+    new Request(resourceUri, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${forged}` },
+    }),
+    { mode },
+  );
+  expect(rejected).toBeInstanceOf(Response);
+  expect((rejected as Response).status).toBe(401);
 });
 
 it("sends a sign-in straight to the app's callback instead of Pocket ID", async () => {

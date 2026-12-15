@@ -16,6 +16,31 @@ export const variables = defineEnvVars({
       "Defaults to true. Set to false only when the database does not serve TLS, such as a database on a private container network.",
     schema: z.enum(["true", "false"]).default("true"),
   },
+  MCP_DEV_BYPASS: {
+    description:
+      "Set to true to allow unauthenticated local /api/mcp requests when MCP_RESOURCE_URI is unset.",
+    schema: z.enum(["true", "false"]).default("false"),
+  },
+  MCP_OAUTH_ALLOWED_SUBS: {
+    description: "Optional comma-separated list of JWT `sub` values allowed on /api/mcp.",
+    schema: z.string().trim().min(1).optional(),
+  },
+  MCP_OAUTH_ISSUER: {
+    description:
+      "Optional OAuth 2.1 authorization server issuer for /api/mcp (defaults to OIDC_ISSUER).",
+    schema: z
+      .url()
+      .refine((value) => !value.endsWith("/"), "must not end with a slash")
+      .optional(),
+  },
+  MCP_RESOURCE_URI: {
+    description:
+      "Canonical RFC 8707 resource URI for /api/mcp (expected JWT `aud`), e.g. https://memories.homelab.einzelmensch.de/api/mcp.",
+    schema: z
+      .url()
+      .refine((value) => !value.endsWith("/"), "must not end with a slash")
+      .optional(),
+  },
   OIDC_CLIENT_ID: { schema: z.string().trim().min(1) },
   OIDC_CLIENT_SECRET: { schema: z.string().trim().min(1) },
   OIDC_ISSUER: {

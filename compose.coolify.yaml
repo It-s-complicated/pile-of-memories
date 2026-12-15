@@ -23,6 +23,7 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-https://auth.homelab.einzelmensch.de}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
+      MCP_RESOURCE_URI: ${SERVICE_URL_APP_3000:?}/api/mcp
       OPENCODE_API_KEY: ${OPENCODE_API_KEY:?}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:?}
       PROTOCOL_HEADER: x-forwarded-proto
