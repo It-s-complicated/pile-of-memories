@@ -1,7 +1,17 @@
 import { expect, it, vi } from "vite-plus/test";
 
-const { sql } = vi.hoisted(() => ({ sql: Object.assign(vi.fn(), { begin: vi.fn() }) }));
-vi.mock("postgres", () => ({ default: () => sql }));
+const { poolQuery, poolConnect, poolOn } = vi.hoisted(() => ({
+  poolQuery: vi.fn(),
+  poolConnect: vi.fn(),
+  poolOn: vi.fn(),
+}));
+vi.mock("pg", () => ({
+  Pool: class {
+    query = poolQuery;
+    connect = poolConnect;
+    on = poolOn;
+  },
+}));
 vi.mock("$app/env/private", () => ({ DATABASE_CONNECTION_STRING: "test", DATABASE_SSL: "true" }));
 
 import {
@@ -20,8 +30,15 @@ import {
 } from "./database";
 import { MAX_LABELS } from "../labels";
 
+function createMockClient() {
+  const query = vi.fn();
+  const release = vi.fn();
+  return { query, release };
+}
+
 it("reads export cards and vocabulary on the same repeatable-read connection", async () => {
-  sql.mockReset();
+  poolQuery.mockReset();
+  poolConnect.mockReset();
   const label = {
     id: "00000000-0000-4000-8000-000000000001",
     name: "Project",
@@ -29,23 +46,27 @@ it("reads export cards and vocabulary on the same repeatable-read connection", a
     description: "A concrete undertaking.",
     usageCount: 0,
   };
-  const transaction = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([label]);
-  sql.begin.mockImplementationOnce((_options, read) => read(transaction));
+  const client = createMockClient();
+  client.query
+    .mockResolvedValueOnce({ rows: [] }) // BEGIN
+    .mockResolvedValueOnce({ rows: [] }) // cards
+    .mockResolvedValueOnce({ rows: [label] }) // memory_labels
+    .mockResolvedValueOnce({ rows: [] }); // COMMIT
+  poolConnect.mockResolvedValueOnce(client);
 
   await expect(getBoardSnapshot()).resolves.toEqual({ memories: [], vocabulary: [label] });
-  expect(sql.begin).toHaveBeenCalledWith(
-    "isolation level repeatable read read only",
-    expect.any(Function),
-  );
-  expect(transaction.mock.calls.map(([query]) => query.join(""))).toEqual([
+  expect(client.query.mock.calls.map(([text]) => text)).toEqual([
+    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
     expect.stringContaining("FROM cards"),
     expect.stringContaining("FROM memory_labels"),
+    "COMMIT",
   ]);
-  expect(sql).not.toHaveBeenCalled();
+  expect(client.release).toHaveBeenCalledOnce();
+  expect(poolQuery).not.toHaveBeenCalled();
 });
 
 it("retries the whole label edit after a deadlock before reading its saved result", async () => {
-  sql.mockReset();
+  poolQuery.mockReset();
   const label = {
     id: "00000000-0000-4000-8000-000000000001",
     name: "Renamed",
@@ -53,23 +74,25 @@ it("retries the whole label edit after a deadlock before reading its saved resul
     description: "Updated definition",
     usageCount: 1,
   };
-  sql
+  poolQuery
     .mockRejectedValueOnce({ code: "40P01" })
-    .mockResolvedValueOnce(Object.assign([], { count: 1 }))
-    .mockResolvedValueOnce([label]);
+    .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    .mockResolvedValueOnce({ rows: [label] });
 
   await expect(updateLabel(label.id, label)).resolves.toEqual(label);
-  expect(sql).toHaveBeenCalledTimes(3);
-  expect(sql.mock.calls[0]).toEqual(sql.mock.calls[1]);
-  expect(sql.mock.calls[2][0].join("")).toContain("FROM memory_labels");
+  expect(poolQuery).toHaveBeenCalledTimes(3);
+  expect(poolQuery.mock.calls[0]).toEqual(poolQuery.mock.calls[1]);
+  expect(poolQuery.mock.calls[2][0]).toContain("FROM memory_labels");
 });
 
 it("retries a deadlocked label deletion", async () => {
-  sql.mockReset();
-  sql.mockRejectedValueOnce({ code: "40P01" }).mockResolvedValueOnce({ count: 1 });
+  poolQuery.mockReset();
+  poolQuery
+    .mockRejectedValueOnce({ code: "40P01" })
+    .mockResolvedValueOnce({ rows: [], rowCount: 1 });
   await expect(deleteLabel("00000000-0000-4000-8000-000000000001")).resolves.toBe(true);
-  expect(sql).toHaveBeenCalledTimes(2);
-  expect(sql.mock.calls[0]).toEqual(sql.mock.calls[1]);
+  expect(poolQuery).toHaveBeenCalledTimes(2);
+  expect(poolQuery.mock.calls[0]).toEqual(poolQuery.mock.calls[1]);
 });
 
 it.each([
@@ -78,13 +101,14 @@ it.each([
   [{ code: "23503" }, 1],
   [new Error("Connection lost"), 1],
 ])("bounds retries and preserves database failures (%j)", async (error, attempts) => {
-  sql.mockReset();
-  sql.mockRejectedValue(error);
+  poolQuery.mockReset();
+  poolQuery.mockRejectedValue(error);
   await expect(deleteLabel("00000000-0000-4000-8000-000000000001")).rejects.toBe(error);
-  expect(sql).toHaveBeenCalledTimes(attempts);
+  expect(poolQuery).toHaveBeenCalledTimes(attempts);
 });
 
 it("writes only card content and derives links from returned Markdown", async () => {
+  poolQuery.mockReset();
   const input = {
     id: "00000000-0000-4000-8000-000000000001",
     kind: "memory" as const,
@@ -103,27 +127,25 @@ it("writes only card content and derives links from returned Markdown", async ()
     created_at: new Date("2026-01-01T00:00:00.000Z"),
     updated_at: new Date("2026-01-01T00:00:00.000Z"),
   };
-  sql.mockResolvedValue([row]);
+  poolQuery.mockResolvedValue({ rows: [row] });
 
   expect((await insertCard(input)).links).toEqual(["https://example.com"]);
-  expect(sql.mock.calls[0][0].join("")).not.toMatch(/\blinks\b/);
+  expect(poolQuery.mock.calls[0][0]).not.toMatch(/\blinks\b/);
   expect((await listCards())[0].links).toEqual(["https://example.com"]);
 
   row.body = "No links";
-  sql.mockClear();
-  // sql(values) builds the SET clause before the outer tagged query runs.
-  sql.mockReturnValueOnce("body = value");
+  poolQuery.mockClear();
   expect((await updateCard(input.id, { body: row.body }))?.links).toEqual([]);
-  expect(sql.mock.calls[0][0]).toEqual({ body: row.body, updated_at: expect.any(Date) });
+  expect(poolQuery.mock.calls[0][0]).toBe(
+    "UPDATE cards SET updated_at = $1, body = $2 WHERE id = $3 RETURNING *",
+  );
+  expect(poolQuery.mock.calls[0][1]).toEqual([expect.any(Date), row.body, input.id]);
   expect((await listCards())[0].links).toEqual([]);
 });
 
 it("replaces completed attempt fields when switching between success and failure", async () => {
-  const completedAt = Symbol("now()");
-  sql.mockImplementation((first) => {
-    if (!Array.isArray(first)) return first;
-    return first.join("") === "now()" ? completedAt : Promise.resolve([]);
-  });
+  poolQuery.mockReset();
+  poolQuery.mockResolvedValue({ rows: [] });
   const attempt = {
     id: "00000000-0000-4000-8000-000000000001",
     provider: "test-provider",
@@ -138,68 +160,74 @@ it("replaces completed attempt fields when switching between success and failure
     generatedTagCount: 1,
     vocabularyReuseCount: 0,
   };
-  const succeededRow = {
-    status: "succeeded",
-    provider: attempt.provider,
-    model: attempt.model,
-    prompt_version: attempt.promptVersion,
-    title_source: "generated",
-    exploration_session_id: null,
-    exploration_run_id: null,
-    error_code: null,
-    latency_ms: attempt.latencyMs,
-    input_character_count: attempt.inputCharacterCount,
-    existing_tag_count: attempt.existingTagCount,
-    generated_title_fingerprint: attempt.generatedTitleFingerprint,
-    generated_tag_fingerprints: attempt.generatedTagFingerprints,
-    generated_tag_count: 1,
-    vocabulary_reuse_count: 0,
-    prompt_tokens: 10,
-    completion_tokens: 5,
-    total_tokens: 15,
-    provider_cost: 0.01,
-    completed_at: completedAt,
-  };
-  function expectWrite(row: Record<string, unknown>): void {
-    expect(sql.mock.calls).toEqual([
-      [expect.arrayContaining(["now()"])],
-      [{ id: attempt.id, ...row }],
-      [row],
-      [expect.any(Array), { id: attempt.id, ...row }, row],
-    ]);
-    expect(sql.mock.calls.at(-1)![0].join("")).toMatch(/ON CONFLICT \(id\) DO UPDATE SET/);
-    sql.mockClear();
+  const succeededParams = [
+    attempt.id,
+    "succeeded",
+    attempt.provider,
+    attempt.model,
+    attempt.promptVersion,
+    "generated",
+    null,
+    null,
+    null,
+    attempt.latencyMs,
+    attempt.inputCharacterCount,
+    attempt.existingTagCount,
+    attempt.generatedTitleFingerprint,
+    attempt.generatedTagFingerprints,
+    1,
+    0,
+    10,
+    5,
+    15,
+    0.01,
+  ];
+  function expectWrite(expectedParams: unknown[]): void {
+    expect(poolQuery).toHaveBeenCalledOnce();
+    const [text, params] = poolQuery.mock.calls[0];
+    expect(text).toMatch(/ON CONFLICT \(id\) DO UPDATE SET/);
+    expect(text).toContain("now()");
+    expect(params).toEqual(expectedParams);
+    poolQuery.mockClear();
   }
 
-  sql.mockClear();
   await recordEnrichmentAttemptSucceeded(attempt);
-  expectWrite(succeededRow);
+  expectWrite(succeededParams);
 
   await recordEnrichmentAttemptFailed({
     ...attempt,
     errorCode: "provider_timeout",
     usage: { promptTokens: null, completionTokens: null, totalTokens: null, providerCost: null },
   });
-  expectWrite({
-    ...succeededRow,
-    status: "failed",
-    error_code: "provider_timeout",
-    generated_title_fingerprint: null,
-    generated_tag_fingerprints: null,
-    generated_tag_count: null,
-    vocabulary_reuse_count: null,
-    prompt_tokens: null,
-    completion_tokens: null,
-    total_tokens: null,
-    provider_cost: null,
-  });
+  expectWrite([
+    attempt.id,
+    "failed",
+    attempt.provider,
+    attempt.model,
+    attempt.promptVersion,
+    "generated",
+    null,
+    null,
+    "provider_timeout",
+    attempt.latencyMs,
+    attempt.inputCharacterCount,
+    attempt.existingTagCount,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  ]);
 
   await recordEnrichmentAttemptSucceeded(attempt);
-  expectWrite(succeededRow);
+  expectWrite(succeededParams);
 });
 
 it("finds a single card by id", async () => {
-  sql.mockReset();
+  poolQuery.mockReset();
   const id = "00000000-0000-4000-8000-000000000001";
   const row = {
     id,
@@ -214,20 +242,20 @@ it("finds a single card by id", async () => {
     created_at: new Date("2026-01-01T00:00:00.000Z"),
     updated_at: new Date("2026-01-01T00:00:00.000Z"),
   };
-  sql.mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+  poolQuery.mockResolvedValueOnce({ rows: [row] }).mockResolvedValueOnce({ rows: [] });
 
   await expect(findCard(id)).resolves.toMatchObject({
     id,
     title: "Single lookup",
     position: { x: 10, y: 20 },
   });
-  expect(sql.mock.calls[0][0].join("")).toContain("SELECT * FROM cards WHERE id =");
+  expect(poolQuery.mock.calls[0]).toEqual(["SELECT * FROM cards WHERE id = $1", [id]]);
   await expect(findCard(id)).resolves.toBeNull();
 });
 
 it("locks the card row inside a transaction for partial label patches and validates MAX_LABELS", async () => {
-  sql.mockReset();
-  sql.begin.mockReset();
+  poolQuery.mockReset();
+  poolConnect.mockReset();
   const id = "00000000-0000-4000-8000-000000000001";
   const existingRow = {
     id,
@@ -244,41 +272,54 @@ it("locks the card row inside a transaction for partial label patches and valida
   };
   const updatedRow = { ...existingRow, topics: ["AI"] };
 
-  const transaction = vi
-    .fn()
-    .mockResolvedValueOnce([existingRow])
-    .mockReturnValueOnce("set clause")
-    .mockResolvedValueOnce([updatedRow]);
-  sql.begin.mockImplementationOnce((work) => work(transaction));
+  const client = createMockClient();
+  client.query
+    .mockResolvedValueOnce({ rows: [] }) // BEGIN
+    .mockResolvedValueOnce({ rows: [existingRow] }) // SELECT ... FOR UPDATE
+    .mockResolvedValueOnce({ rows: [updatedRow] }) // UPDATE
+    .mockResolvedValueOnce({ rows: [] }); // COMMIT
+  poolConnect.mockResolvedValueOnce(client);
 
   const updated = await patchCard(id, { topics: ["AI"] });
   expect(updated).toMatchObject({ id, tags: ["Project"], topics: ["AI"] });
-  expect(sql.begin).toHaveBeenCalledTimes(1);
-  expect(transaction.mock.calls[0][0].join("")).toContain("FOR UPDATE");
-  expect(transaction.mock.calls[1][0]).toEqual({
-    tags: ["Project"],
-    topics: ["AI"],
-    updated_at: expect.any(Date),
-  });
-  expect(transaction.mock.calls[2][0].join("")).toContain("UPDATE cards SET");
+  expect(client.query.mock.calls[0]).toEqual(["BEGIN"]);
+  expect(client.query.mock.calls[1]).toEqual([
+    "SELECT * FROM cards WHERE id = $1 FOR UPDATE",
+    [id],
+  ]);
+  expect(client.query.mock.calls[2]).toEqual([
+    "UPDATE cards SET updated_at = $1, tags = $2, topics = $3 WHERE id = $4 RETURNING *",
+    [expect.any(Date), ["Project"], ["AI"], id],
+  ]);
+  expect(client.query.mock.calls[3]).toEqual(["COMMIT"]);
+  expect(client.release).toHaveBeenCalledOnce();
 
   // Rejects when merged tags + topics exceed MAX_LABELS without executing UPDATE.
   const overflowingRow = {
     ...existingRow,
     tags: Array.from({ length: MAX_LABELS }, (_, index) => `tag-${index}`),
   };
-  const overflowTx = vi.fn().mockResolvedValueOnce([overflowingRow]);
-  sql.begin.mockImplementationOnce((work) => work(overflowTx));
+  const overflowClient = createMockClient();
+  overflowClient.query
+    .mockResolvedValueOnce({ rows: [] }) // BEGIN
+    .mockResolvedValueOnce({ rows: [overflowingRow] }) // SELECT ... FOR UPDATE
+    .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
+  poolConnect.mockResolvedValueOnce(overflowClient);
 
   await expect(patchCard(id, { topics: ["one-too-many"] })).rejects.toBeInstanceOf(
     CardValidationError,
   );
-  expect(overflowTx).toHaveBeenCalledTimes(1);
+  expect(overflowClient.query.mock.calls.map(([text]) => text)).toEqual([
+    "BEGIN",
+    "SELECT * FROM cards WHERE id = $1 FOR UPDATE",
+    "ROLLBACK",
+  ]);
+  expect(overflowClient.release).toHaveBeenCalledOnce();
 });
 
 it("serializes auto-placed card inserts behind a transaction advisory lock", async () => {
-  sql.mockReset();
-  sql.begin.mockReset();
+  poolQuery.mockReset();
+  poolConnect.mockReset();
   const existingRow = {
     id: "00000000-0000-4000-8000-000000000001",
     kind: "memory" as const,
@@ -300,12 +341,14 @@ it("serializes auto-placed card inserts behind a transaction advisory lock", asy
     y: 40,
   };
 
-  const transaction = vi
-    .fn()
-    .mockResolvedValueOnce([])
-    .mockResolvedValueOnce([existingRow])
-    .mockResolvedValueOnce([createdRow]);
-  sql.begin.mockImplementationOnce((work) => work(transaction));
+  const client = createMockClient();
+  client.query
+    .mockResolvedValueOnce({ rows: [] }) // BEGIN
+    .mockResolvedValueOnce({ rows: [] }) // advisory lock
+    .mockResolvedValueOnce({ rows: [existingRow] }) // listCards
+    .mockResolvedValueOnce({ rows: [createdRow] }) // INSERT
+    .mockResolvedValueOnce({ rows: [] }); // COMMIT
+  poolConnect.mockResolvedValueOnce(client);
 
   const computePosition = vi.fn(() => ({ x: 320, y: 40 }));
   const created = await insertAutoPlacedCard(
@@ -325,7 +368,12 @@ it("serializes auto-placed card inserts behind a transaction advisory lock", asy
   expect(computePosition).toHaveBeenCalledWith([
     expect.objectContaining({ id: existingRow.id, position: { x: 0, y: 0 } }),
   ]);
-  expect(transaction.mock.calls[0][0].join("")).toContain("pg_advisory_xact_lock");
-  expect(transaction.mock.calls[1][0].join("")).toContain("FROM cards");
-  expect(transaction.mock.calls[2][0].join("")).toContain("INSERT INTO cards");
+  expect(client.query.mock.calls.map(([text]) => text)).toEqual([
+    "BEGIN",
+    expect.stringContaining("pg_advisory_xact_lock"),
+    expect.stringContaining("FROM cards"),
+    expect.stringContaining("INSERT INTO cards"),
+    "COMMIT",
+  ]);
+  expect(client.release).toHaveBeenCalledOnce();
 });

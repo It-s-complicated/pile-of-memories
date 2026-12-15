@@ -1,7 +1,7 @@
 import { DATABASE_CONNECTION_STRING } from "$app/env/private";
-import postgres from "postgres";
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import * as z from "zod";
-import { databaseSsl } from "./database-options.js";
+import { databaseSslConfig } from "./database-options.js";
 import {
   cardChangesSchema,
   cardInputSchema,
@@ -25,15 +25,47 @@ import type {
 } from "../exploration-analytics";
 import { managedLabelSchema, type LabelInput, type ManagedLabel } from "../labels";
 
-let database: ReturnType<typeof postgres> | undefined;
+type Queryable = {
+  query<R extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<QueryResult<R>>;
+};
 
-function getSql(): ReturnType<typeof postgres> {
+let pool: Pool | undefined;
+
+function getPool(): Pool {
   if (!DATABASE_CONNECTION_STRING) {
     throw new Error("DATABASE_CONNECTION_STRING is not set");
   }
-  return (database ??= postgres(DATABASE_CONNECTION_STRING, {
-    ssl: databaseSsl ? "require" : false,
-  }));
+  if (!pool) {
+    pool = new Pool({
+      connectionString: DATABASE_CONNECTION_STRING,
+      ssl: databaseSslConfig,
+    });
+    pool.on("error", (error) => {
+      console.error("Unexpected PostgreSQL pool error", error);
+    });
+  }
+  return pool;
+}
+
+async function withTransaction<T>(
+  work: (client: PoolClient) => Promise<T>,
+  beginSql = "BEGIN",
+): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query(beginSql);
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 const databaseErrorSchema = z.object({ code: z.string() }).loose();
@@ -80,29 +112,23 @@ function toCard(row: CardRow): Card {
   };
 }
 
-export async function findCard(
-  id: string,
-  sql: postgres.Sql | postgres.TransactionSql = getSql(),
-): Promise<Card | null> {
-  const [row] = await sql<CardRow[]>`SELECT * FROM cards WHERE id = ${id}`;
+export async function findCard(id: string, db: Queryable = getPool()): Promise<Card | null> {
+  const { rows } = await db.query<CardRow>("SELECT * FROM cards WHERE id = $1", [id]);
+  const [row] = rows;
   return row ? toCard(row) : null;
 }
 
-export async function listCards(
-  sql: postgres.Sql | postgres.TransactionSql = getSql(),
-): Promise<Card[]> {
-  const rows = await sql<CardRow[]>`SELECT * FROM cards ORDER BY created_at, id`;
+export async function listCards(db: Queryable = getPool()): Promise<Card[]> {
+  const { rows } = await db.query<CardRow>("SELECT * FROM cards ORDER BY created_at, id");
   return rows.map(toCard);
 }
 
-export async function listLabels(
-  sql: postgres.Sql | postgres.TransactionSql = getSql(),
-): Promise<ManagedLabel[]> {
-  const rows = await sql`
-    SELECT label.*,
+export async function listLabels(db: Queryable = getPool()): Promise<ManagedLabel[]> {
+  const { rows } = await db.query(
+    `SELECT label.*,
       (SELECT count(*)::integer FROM cards WHERE label.name = ANY(tags || topics)) AS "usageCount"
-    FROM memory_labels label ORDER BY lower(label.name), label.id
-  `;
+    FROM memory_labels label ORDER BY lower(label.name), label.id`,
+  );
   return managedLabelSchema.array().parse(rows);
 }
 
@@ -110,79 +136,94 @@ export async function getBoardSnapshot(): Promise<{
   memories: Card[];
   vocabulary: ManagedLabel[];
 }> {
-  return getSql().begin("isolation level repeatable read read only", async (transaction) => ({
-    memories: await listCards(transaction),
-    vocabulary: await listLabels(transaction),
-  }));
+  return withTransaction(
+    async (client) => ({
+      memories: await listCards(client),
+      vocabulary: await listLabels(client),
+    }),
+    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+  );
 }
 
 export async function createLabel(label: LabelInput): Promise<ManagedLabel> {
-  const sql = getSql();
-  const [row] = await sql`
-    INSERT INTO memory_labels (name, kind, description)
-    VALUES (${label.name}, ${label.kind}, ${label.description})
-    RETURNING *, 0 AS "usageCount"
-  `;
-  return managedLabelSchema.parse(row);
+  const { rows } = await getPool().query(
+    `INSERT INTO memory_labels (name, kind, description)
+    VALUES ($1, $2, $3)
+    RETURNING *, 0 AS "usageCount"`,
+    [label.name, label.kind, label.description],
+  );
+  return managedLabelSchema.parse(rows[0]);
 }
 
 export async function updateLabel(id: string, label: LabelInput): Promise<ManagedLabel | null> {
-  const sql = getSql();
-  const result = await withDeadlockRetry(
-    () => sql`
-    UPDATE memory_labels SET name = ${label.name}, kind = ${label.kind},
-      description = ${label.description} WHERE id = ${id}
-  `,
+  const db = getPool();
+  const result = await withDeadlockRetry(() =>
+    db.query(`UPDATE memory_labels SET name = $1, kind = $2, description = $3 WHERE id = $4`, [
+      label.name,
+      label.kind,
+      label.description,
+      id,
+    ]),
   );
-  if (result.count === 0) return null;
-  return (await listLabels()).find((label) => label.id === id) ?? null;
+  if ((result.rowCount ?? 0) === 0) return null;
+  return (await listLabels()).find((entry) => entry.id === id) ?? null;
 }
 
 export async function deleteLabel(id: string): Promise<boolean> {
-  const sql = getSql();
-  return (await withDeadlockRetry(() => sql`DELETE FROM memory_labels WHERE id = ${id}`)).count > 0;
+  const db = getPool();
+  const result = await withDeadlockRetry(() =>
+    db.query("DELETE FROM memory_labels WHERE id = $1", [id]),
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
-async function insertCardRow(
-  sql: postgres.Sql | postgres.TransactionSql,
-  card: CardInput,
-): Promise<Card> {
-  const [row] = await sql<CardRow[]>`
-    INSERT INTO cards (id, kind, title, body, x, y, tags, topics, archived)
-    VALUES (
-      ${card.id}, ${card.kind}, ${card.title}, ${card.body}, ${card.position.x}, ${card.position.y},
-      ${card.tags}, ${card.topics}, ${card.archived}
-    )
+async function insertCardRow(db: Queryable, card: CardInput): Promise<Card> {
+  const { rows } = await db.query<CardRow>(
+    `INSERT INTO cards (id, kind, title, body, x, y, tags, topics, archived)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     ON CONFLICT (id) DO NOTHING
-    RETURNING *
-  `;
+    RETURNING *`,
+    [
+      card.id,
+      card.kind,
+      card.title,
+      card.body,
+      card.position.x,
+      card.position.y,
+      card.tags,
+      card.topics,
+      card.archived,
+    ],
+  );
 
-  const existing = row ? toCard(row) : await findCard(card.id, sql);
+  const [row] = rows;
+  const existing = row ? toCard(row) : await findCard(card.id, db);
   if (!existing) throw new Error("Card disappeared while it was being created");
   return existing;
 }
 
 export async function insertCard(card: CardInput): Promise<Card> {
-  const sql = getSql();
-  return withDeadlockRetry(() => insertCardRow(sql, card));
+  const db = getPool();
+  return withDeadlockRetry(() => insertCardRow(db, card));
 }
 
 export async function insertAutoPlacedCard(
   card: Omit<CardInput, "position">,
   computePosition: (existingCards: Card[]) => CardInput["position"],
 ): Promise<Card> {
-  const sql = getSql();
   return withDeadlockRetry(() =>
-    sql.begin(async (transaction) => {
+    withTransaction(async (client) => {
       // Serialize auto-placement across concurrent callers so two inserts cannot
       // observe the same board snapshot and choose identical coordinates.
-      await transaction`SELECT pg_advisory_xact_lock(hashtextextended('cards:auto_placement', 0))`;
-      const existingCards = await listCards(transaction);
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('cards:auto_placement', 0))",
+      );
+      const existingCards = await listCards(client);
       const input = cardInputSchema.parse({
         ...card,
         position: computePosition(existingCards),
       });
-      return insertCardRow(transaction, input);
+      return insertCardRow(client, input);
     }),
   );
 }
@@ -229,20 +270,24 @@ function buildCardUpdateValues(
 }
 
 async function updateCardRow(
-  sql: postgres.Sql | postgres.TransactionSql,
+  db: Queryable,
   id: string,
   changes: CardChanges,
 ): Promise<Card | null> {
-  const values = buildCardUpdateValues(changes);
-  const [row] = await sql<CardRow[]>`
-    UPDATE cards SET ${sql(values)} WHERE id = ${id} RETURNING *
-  `;
+  const entries = Object.entries(buildCardUpdateValues(changes));
+  const setClause = entries.map(([column], index) => `${column} = $${index + 1}`).join(", ");
+  const params = [...entries.map(([, value]) => value), id];
+  const { rows } = await db.query<CardRow>(
+    `UPDATE cards SET ${setClause} WHERE id = $${params.length} RETURNING *`,
+    params,
+  );
+  const [row] = rows;
   return row ? toCard(row) : null;
 }
 
 export async function updateCard(id: string, changes: CardChanges): Promise<Card | null> {
-  const sql = getSql();
-  return withDeadlockRetry(() => updateCardRow(sql, id, changes));
+  const db = getPool();
+  return withDeadlockRetry(() => updateCardRow(db, id, changes));
 }
 
 export async function patchCard(id: string, changes: PartialCardChanges): Promise<Card | null> {
@@ -254,12 +299,12 @@ export async function patchCard(id: string, changes: PartialCardChanges): Promis
     return updateCard(id, parsed.data);
   }
 
-  const sql = getSql();
   return withDeadlockRetry(() =>
-    sql.begin(async (transaction) => {
-      const [existing] = await transaction<CardRow[]>`
-        SELECT * FROM cards WHERE id = ${id} FOR UPDATE
-      `;
+    withTransaction(async (client) => {
+      const { rows } = await client.query<CardRow>("SELECT * FROM cards WHERE id = $1 FOR UPDATE", [
+        id,
+      ]);
+      const [existing] = rows;
       if (!existing) return null;
 
       const parsed = cardChangesSchema.safeParse({
@@ -271,35 +316,37 @@ export async function patchCard(id: string, changes: PartialCardChanges): Promis
         throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
       }
 
-      return updateCardRow(transaction, id, parsed.data);
+      return updateCardRow(client, id, parsed.data);
     }),
   );
 }
 
 export async function removeCard(id: string): Promise<boolean> {
-  const sql = getSql();
-  const result = await sql`DELETE FROM cards WHERE id = ${id}`;
-  return result.count > 0;
+  const result = await getPool().query("DELETE FROM cards WHERE id = $1", [id]);
+  return (result.rowCount ?? 0) > 0;
 }
 
 class MissingCardInPositionBatch extends Error {}
 
 export async function updateCardPositions(positions: CardPositionUpdate[]): Promise<Card[] | null> {
-  const sql = getSql();
-
   try {
-    return await sql.begin(async (transaction) => {
-      const rows = await transaction<CardRow[]>`
-        UPDATE cards AS card
+    return await withTransaction(async (client) => {
+      const { rows } = await client.query<CardRow>(
+        `UPDATE cards AS card
         SET x = position.x, y = position.y
         FROM unnest(
-          ${positions.map(({ id }) => id)}::uuid[],
-          ${positions.map(({ position }) => position.x)}::double precision[],
-          ${positions.map(({ position }) => position.y)}::double precision[]
+          $1::uuid[],
+          $2::double precision[],
+          $3::double precision[]
         ) AS position(id, x, y)
         WHERE card.id = position.id
-        RETURNING card.*
-      `;
+        RETURNING card.*`,
+        [
+          positions.map(({ id }) => id),
+          positions.map(({ position }) => position.x),
+          positions.map(({ position }) => position.y),
+        ],
+      );
 
       if (rows.length !== positions.length) throw new MissingCardInPositionBatch();
       const cards = new Map(rows.map((row) => [row.id, toCard(row)]));
@@ -314,47 +361,91 @@ export async function updateCardPositions(positions: CardPositionUpdate[]): Prom
 export async function recordEnrichmentAttemptStarted(
   attempt: EnrichmentAttemptStarted,
 ): Promise<void> {
-  const sql = getSql();
-  await sql`
-    INSERT INTO analytics_ai_enrichment_attempts (
+  await getPool().query(
+    `INSERT INTO analytics_ai_enrichment_attempts (
       id, status, provider, model, prompt_version, input_character_count, existing_tag_count, title_source,
       exploration_session_id, exploration_run_id
-    ) VALUES (
-      ${attempt.id}, 'started', ${attempt.provider}, ${attempt.model}, ${attempt.promptVersion},
-      ${attempt.inputCharacterCount}, ${attempt.existingTagCount}, ${attempt.titleSource ?? "generated"},
-      ${attempt.explorationSessionId ?? null}, ${attempt.explorationRunId ?? null}
-    )
-    ON CONFLICT (id) DO NOTHING
-  `;
+    ) VALUES ($1, 'started', $2, $3, $4, $5, $6, $7, $8, $9)
+    ON CONFLICT (id) DO NOTHING`,
+    [
+      attempt.id,
+      attempt.provider,
+      attempt.model,
+      attempt.promptVersion,
+      attempt.inputCharacterCount,
+      attempt.existingTagCount,
+      attempt.titleSource ?? "generated",
+      attempt.explorationSessionId ?? null,
+      attempt.explorationRunId ?? null,
+    ],
+  );
 }
 
 export async function recordExplorationRunStarted(run: ExplorationRun): Promise<void> {
-  await getSql()`INSERT INTO analytics_ai_exploration_runs
-    (id, session_id, operation, status, provider, model, selected_card_count, question_character_count)
-    VALUES (${run.id}, ${run.sessionId}, ${run.operation}, 'started', ${run.provider}, ${run.model}, ${run.selectedCardCount}, ${run.questionCharacterCount})
-    ON CONFLICT (id) DO NOTHING`;
+  await getPool().query(
+    `INSERT INTO analytics_ai_exploration_runs
+      (id, session_id, operation, status, provider, model, selected_card_count, question_character_count)
+    VALUES ($1, $2, $3, 'started', $4, $5, $6, $7)
+    ON CONFLICT (id) DO NOTHING`,
+    [
+      run.id,
+      run.sessionId,
+      run.operation,
+      run.provider,
+      run.model,
+      run.selectedCardCount,
+      run.questionCharacterCount,
+    ],
+  );
 }
 
 export async function recordExplorationRunCompleted(run: CompletedExplorationRun): Promise<void> {
-  await getSql()`UPDATE analytics_ai_exploration_runs SET
-    status = ${run.status}, latency_ms = ${run.latencyMs}, error_code = ${run.errorCode},
-    candidate_count = ${run.metrics.candidateCount ?? null}, suggestion_count = ${run.metrics.suggestionCount ?? null},
-    observation_count = ${run.metrics.observationCount ?? null}, idea_count = ${run.metrics.ideaCount ?? null},
-    prompt_tokens = ${run.usage.promptTokens}, completion_tokens = ${run.usage.completionTokens},
-    total_tokens = ${run.usage.totalTokens}, provider_cost = ${run.usage.providerCost}, completed_at = now()
-    WHERE id = ${run.id}`;
+  await getPool().query(
+    `UPDATE analytics_ai_exploration_runs SET
+      status = $1, latency_ms = $2, error_code = $3,
+      candidate_count = $4, suggestion_count = $5,
+      observation_count = $6, idea_count = $7,
+      prompt_tokens = $8, completion_tokens = $9,
+      total_tokens = $10, provider_cost = $11, completed_at = now()
+    WHERE id = $12`,
+    [
+      run.status,
+      run.latencyMs,
+      run.errorCode,
+      run.metrics.candidateCount ?? null,
+      run.metrics.suggestionCount ?? null,
+      run.metrics.observationCount ?? null,
+      run.metrics.ideaCount ?? null,
+      run.usage.promptTokens,
+      run.usage.completionTokens,
+      run.usage.totalTokens,
+      run.usage.providerCost,
+      run.id,
+    ],
+  );
 }
 
 export async function recordExplorationEvent(
   event: ExplorationEvent & { cardId?: string },
 ): Promise<void> {
-  await getSql()`INSERT INTO analytics_ai_exploration_events
-    (id, session_id, event, run_id, card_id, selected_card_count, selection_source, idea_index)
-    SELECT ${crypto.randomUUID()}, ${event.sessionId}, ${event.event}, ${event.runId ?? null},
-      ${event.cardId ?? null}, ${event.selectedCardCount ?? null}, ${event.selectionSource ?? null}, ${event.ideaIndex ?? null}
-    WHERE ${event.runId ?? null}::uuid IS NULL OR EXISTS (
-      SELECT 1 FROM analytics_ai_exploration_runs WHERE id = ${event.runId ?? null} AND session_id = ${event.sessionId}
-    ) ON CONFLICT DO NOTHING`;
+  await getPool().query(
+    `INSERT INTO analytics_ai_exploration_events
+      (id, session_id, event, run_id, card_id, selected_card_count, selection_source, idea_index)
+    SELECT $1, $2, $3, $4, $5, $6, $7, $8
+    WHERE $4::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_ai_exploration_runs WHERE id = $4 AND session_id = $2
+    ) ON CONFLICT DO NOTHING`,
+    [
+      crypto.randomUUID(),
+      event.sessionId,
+      event.event,
+      event.runId ?? null,
+      event.cardId ?? null,
+      event.selectedCardCount ?? null,
+      event.selectionSource ?? null,
+      event.ideaIndex ?? null,
+    ],
+  );
 }
 
 async function recordEnrichmentAttemptCompleted(
@@ -362,35 +453,65 @@ async function recordEnrichmentAttemptCompleted(
     | (EnrichmentAttemptSucceeded & { status: "succeeded" })
     | (EnrichmentAttemptFailed & { status: "failed" }),
 ): Promise<void> {
-  const sql = getSql();
   const succeeded = attempt.status === "succeeded" ? attempt : null;
-  const row = {
-    status: attempt.status,
-    provider: attempt.provider,
-    model: attempt.model,
-    prompt_version: attempt.promptVersion,
-    title_source: attempt.titleSource ?? "generated",
-    exploration_session_id: attempt.explorationSessionId ?? null,
-    exploration_run_id: attempt.explorationRunId ?? null,
-    error_code: attempt.status === "failed" ? attempt.errorCode : null,
-    latency_ms: attempt.latencyMs,
-    input_character_count: attempt.inputCharacterCount,
-    existing_tag_count: attempt.existingTagCount,
-    generated_title_fingerprint: succeeded?.generatedTitleFingerprint ?? null,
-    generated_tag_fingerprints: succeeded?.generatedTagFingerprints ?? null,
-    generated_tag_count: succeeded?.generatedTagCount ?? null,
-    vocabulary_reuse_count: succeeded?.vocabularyReuseCount ?? null,
-    prompt_tokens: attempt.usage.promptTokens,
-    completion_tokens: attempt.usage.completionTokens,
-    total_tokens: attempt.usage.totalTokens,
-    provider_cost: attempt.usage.providerCost,
-    // Object builders support query fragments at runtime, but Postgres.js types omit them.
-    completed_at: sql`now()` as unknown as postgres.SerializableParameter,
-  };
-  await sql`
-    INSERT INTO analytics_ai_enrichment_attempts ${sql({ id: attempt.id, ...row })}
-    ON CONFLICT (id) DO UPDATE SET ${sql(row)}
-  `;
+  await getPool().query(
+    `INSERT INTO analytics_ai_enrichment_attempts (
+      id, status, provider, model, prompt_version, title_source,
+      exploration_session_id, exploration_run_id, error_code, latency_ms,
+      input_character_count, existing_tag_count, generated_title_fingerprint,
+      generated_tag_fingerprints, generated_tag_count, vocabulary_reuse_count,
+      prompt_tokens, completion_tokens, total_tokens, provider_cost, completed_at
+    ) VALUES (
+      $1, $2, $3, $4, $5, $6,
+      $7, $8, $9, $10,
+      $11, $12, $13,
+      $14, $15, $16,
+      $17, $18, $19, $20, now()
+    )
+    ON CONFLICT (id) DO UPDATE SET
+      status = EXCLUDED.status,
+      provider = EXCLUDED.provider,
+      model = EXCLUDED.model,
+      prompt_version = EXCLUDED.prompt_version,
+      title_source = EXCLUDED.title_source,
+      exploration_session_id = EXCLUDED.exploration_session_id,
+      exploration_run_id = EXCLUDED.exploration_run_id,
+      error_code = EXCLUDED.error_code,
+      latency_ms = EXCLUDED.latency_ms,
+      input_character_count = EXCLUDED.input_character_count,
+      existing_tag_count = EXCLUDED.existing_tag_count,
+      generated_title_fingerprint = EXCLUDED.generated_title_fingerprint,
+      generated_tag_fingerprints = EXCLUDED.generated_tag_fingerprints,
+      generated_tag_count = EXCLUDED.generated_tag_count,
+      vocabulary_reuse_count = EXCLUDED.vocabulary_reuse_count,
+      prompt_tokens = EXCLUDED.prompt_tokens,
+      completion_tokens = EXCLUDED.completion_tokens,
+      total_tokens = EXCLUDED.total_tokens,
+      provider_cost = EXCLUDED.provider_cost,
+      completed_at = EXCLUDED.completed_at`,
+    [
+      attempt.id,
+      attempt.status,
+      attempt.provider,
+      attempt.model,
+      attempt.promptVersion,
+      attempt.titleSource ?? "generated",
+      attempt.explorationSessionId ?? null,
+      attempt.explorationRunId ?? null,
+      attempt.status === "failed" ? attempt.errorCode : null,
+      attempt.latencyMs,
+      attempt.inputCharacterCount,
+      attempt.existingTagCount,
+      succeeded?.generatedTitleFingerprint ?? null,
+      succeeded?.generatedTagFingerprints ?? null,
+      succeeded?.generatedTagCount ?? null,
+      succeeded?.vocabularyReuseCount ?? null,
+      attempt.usage.promptTokens,
+      attempt.usage.completionTokens,
+      attempt.usage.totalTokens,
+      attempt.usage.providerCost,
+    ],
+  );
 }
 
 export async function recordEnrichmentAttemptSucceeded(
@@ -416,19 +537,21 @@ type AttemptFingerprintRow = {
 const REVIEW_ATTEMPT_RETRY_DELAYS_MS = [0, 25, 100, 250, 500] as const;
 
 async function findCompletedAttempt(
-  sql: ReturnType<typeof postgres>,
+  db: Queryable,
   attemptId: string,
 ): Promise<AttemptFingerprintRow | undefined> {
   let attempt: AttemptFingerprintRow | undefined;
 
   for (const delayMs of REVIEW_ATTEMPT_RETRY_DELAYS_MS) {
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    [attempt] = await sql<AttemptFingerprintRow[]>`
-      SELECT id, status, generated_title_fingerprint, generated_tag_fingerprints,
+    const { rows } = await db.query<AttemptFingerprintRow>(
+      `SELECT id, status, generated_title_fingerprint, generated_tag_fingerprints,
         generated_tag_count
       FROM analytics_ai_enrichment_attempts
-      WHERE id = ${attemptId}
-    `;
+      WHERE id = $1`,
+      [attemptId],
+    );
+    [attempt] = rows;
     if (attempt && attempt.status !== "started") return attempt;
   }
 
@@ -436,8 +559,8 @@ async function findCompletedAttempt(
 }
 
 export async function recordEnrichmentReview(job: EnrichmentReviewJob): Promise<void> {
-  const sql = getSql();
-  const attempt = job.attemptId ? await findCompletedAttempt(sql, job.attemptId) : undefined;
+  const db = getPool();
+  const attempt = job.attemptId ? await findCompletedAttempt(db, job.attemptId) : undefined;
 
   const comparesAiResult = job.resultSource !== "fallback";
   const titleExactMatch =
@@ -450,17 +573,12 @@ export async function recordEnrichmentReview(job: EnrichmentReviewJob): Promise<
       : null;
   const generatedTagCount = comparesAiResult ? (attempt?.generated_tag_count ?? null) : null;
 
-  await sql`
-    INSERT INTO analytics_ai_enrichment_reviews (
+  await db.query(
+    `INSERT INTO analytics_ai_enrichment_reviews (
       id, attempt_id, card_id, result_source, title_exact_match, generated_tag_count,
       final_tag_count, retained_tag_count, removed_tag_count, added_tag_count,
       review_duration_ms
-    ) VALUES (
-      ${job.id}, ${attempt?.id ?? null}, ${job.cardId}, ${job.resultSource}, ${titleExactMatch},
-      ${generatedTagCount}, ${job.finalTagCount}, ${tagMetrics?.retainedTagCount ?? null},
-      ${tagMetrics?.removedTagCount ?? null}, ${tagMetrics?.addedTagCount ?? null},
-      ${job.reviewDurationMs}
-    )
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     ON CONFLICT (card_id) DO UPDATE SET
       attempt_id = EXCLUDED.attempt_id,
       result_source = EXCLUDED.result_source,
@@ -470,6 +588,19 @@ export async function recordEnrichmentReview(job: EnrichmentReviewJob): Promise<
       retained_tag_count = EXCLUDED.retained_tag_count,
       removed_tag_count = EXCLUDED.removed_tag_count,
       added_tag_count = EXCLUDED.added_tag_count,
-      review_duration_ms = EXCLUDED.review_duration_ms
-  `;
+      review_duration_ms = EXCLUDED.review_duration_ms`,
+    [
+      job.id,
+      attempt?.id ?? null,
+      job.cardId,
+      job.resultSource,
+      titleExactMatch,
+      generatedTagCount,
+      job.finalTagCount,
+      tagMetrics?.retainedTagCount ?? null,
+      tagMetrics?.removedTagCount ?? null,
+      tagMetrics?.addedTagCount ?? null,
+      job.reviewDurationMs,
+    ],
+  );
 }

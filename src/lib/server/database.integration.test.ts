@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import postgres from "postgres";
+import { Client, Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { Card, CardInput } from "../card";
 import {
@@ -15,13 +15,13 @@ import { streamCardSnapshots } from "./card-changes";
 import { withDeadline } from "./deadline";
 
 const connectionString = process.env.DATABASE_CONNECTION_STRING;
-const ssl = process.env.DATABASE_SSL === "false" ? false : "require";
+const ssl = process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false };
 const runIntegration = process.env.DATABASE_INTEGRATION_TEST === "1" && connectionString;
 const describeIntegration = runIntegration ? describe : describe.skip;
 const FIRST_ID = "00000000-0000-4000-8000-000000000001";
 const SECOND_ID = "00000000-0000-4000-8000-000000000002";
 const MISSING_ID = "00000000-0000-4000-8000-000000000099";
-let sql: ReturnType<typeof postgres>;
+let pool: Pool;
 
 function input(id: string): CardInput {
   return {
@@ -56,11 +56,11 @@ it("returns snapshots and rejects an exhausted stream without a database", async
 });
 
 async function listenerCount(): Promise<number> {
-  const [row] = await sql<{ count: number }[]>`
-    SELECT count(*)::integer AS count FROM pg_stat_activity
-    WHERE pid <> pg_backend_pid() AND query ILIKE 'listen%cards_changed%'
-  `;
-  return row.count;
+  const { rows } = await pool.query<{ count: number }>(
+    `SELECT count(*)::integer AS count FROM pg_stat_activity
+     WHERE pid <> pg_backend_pid() AND query ILIKE 'listen%cards_changed%'`,
+  );
+  return rows[0].count;
 }
 
 async function waitForListenerCount(expected: number): Promise<void> {
@@ -71,40 +71,47 @@ async function waitForListenerCount(expected: number): Promise<void> {
   throw new Error(`Timed out waiting for ${expected} PostgreSQL listeners`);
 }
 
+async function runBlockingTransaction(work: (client: Client) => Promise<void>): Promise<void> {
+  const blocker = new Client({ connectionString: connectionString!, ssl });
+  await blocker.connect();
+  try {
+    await blocker.query("BEGIN");
+    await work(blocker);
+    await blocker.query("COMMIT");
+  } catch (error) {
+    await blocker.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    await blocker.end();
+  }
+}
+
 describeIntegration("PostgreSQL card integration", { concurrent: false }, () => {
   beforeAll(async () => {
-    sql = postgres(connectionString!, { ssl, max: 1 });
-    const migration = await readFile(
-      new URL("../../../migrations/0001_cards.sql", import.meta.url),
-      "utf8",
-    );
-    await sql.unsafe(migration);
-    await sql.unsafe(
-      await readFile(new URL("../../../migrations/0004_card_kind.sql", import.meta.url), "utf8"),
-    );
-    await sql.unsafe(
-      await readFile(
-        new URL("../../../migrations/0005_drop_card_links.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await sql.unsafe(
-      await readFile(
-        new URL("../../../migrations/0006_managed_labels.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    await sql`TRUNCATE cards CASCADE`;
+    pool = new Pool({ connectionString: connectionString!, ssl, max: 1 });
+    for (const file of [
+      "../../../migrations/0001_cards.sql",
+      "../../../migrations/0004_card_kind.sql",
+      "../../../migrations/0005_drop_card_links.sql",
+      "../../../migrations/0006_managed_labels.sql",
+    ]) {
+      await pool.query(await readFile(new URL(file, import.meta.url), "utf8"));
+    }
+    await pool.query("TRUNCATE cards CASCADE");
   });
 
   afterAll(async () => {
-    await sql?.end();
+    await pool?.end();
   });
 
   it("canonicalizes managed labels and cascades rename, retype, and deletion to archived cards", async () => {
-    await sql`TRUNCATE cards CASCADE`;
-    const [label] = await sql`INSERT INTO memory_labels (name, kind, description)
-      VALUES ('Integration area', 'tag', 'A test area') RETURNING id`;
+    await pool.query("TRUNCATE cards CASCADE");
+    const {
+      rows: [label],
+    } = await pool.query<{ id: string }>(
+      `INSERT INTO memory_labels (name, kind, description)
+       VALUES ('Integration area', 'tag', 'A test area') RETURNING id`,
+    );
     const card = await insertCard({
       ...input(FIRST_ID),
       tags: [],
@@ -113,7 +120,10 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     });
     expect(card.tags).toEqual(["Integration area"]);
     expect(card.topics).toEqual([]);
-    await sql`UPDATE memory_labels SET name = 'Integration topic', kind = 'topic' WHERE id = ${label.id}`;
+    await pool.query(
+      "UPDATE memory_labels SET name = 'Integration topic', kind = 'topic' WHERE id = $1",
+      [label.id],
+    );
     expect((await listCards())[0]).toMatchObject({
       tags: [],
       topics: ["Integration topic"],
@@ -123,20 +133,21 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       updateCard(FIRST_ID, { tags: ["Unknown label"], topics: [] }),
     ).rejects.toMatchObject({ code: "23503" });
     expect((await listCards())[0].topics).toEqual(["Integration topic"]);
-    await sql`DELETE FROM memory_labels WHERE id = ${label.id}`;
+    await pool.query("DELETE FROM memory_labels WHERE id = $1", [label.id]);
     expect((await listCards())[0]).toMatchObject({ tags: [], topics: [], archived: true });
   });
 
   it("persists concurrent edits to different labels on the same card after a deadlock", async () => {
-    await sql`TRUNCATE cards CASCADE`;
-    const labels = await sql`INSERT INTO memory_labels (name, kind) VALUES
-      ('Concurrent first', 'tag'), ('Concurrent second', 'topic') RETURNING *`;
+    await pool.query("TRUNCATE cards CASCADE");
+    const { rows: labels } = await pool.query<{ id: string; name: string; kind: "tag" | "topic" }>(
+      `INSERT INTO memory_labels (name, kind) VALUES
+       ('Concurrent first', 'tag'), ('Concurrent second', 'topic') RETURNING *`,
+    );
     await insertCard({ ...input(FIRST_ID), tags: [labels[0].name], topics: [labels[1].name] });
-    const blocker = postgres(connectionString!, { ssl, max: 1 });
     const locked = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const blocking = blocker.begin(async (transaction) => {
-      await transaction`SELECT id FROM cards WHERE id = ${FIRST_ID} FOR UPDATE`;
+    const blocking = runBlockingTransaction(async (blocker) => {
+      await blocker.query("SELECT id FROM cards WHERE id = $1 FOR UPDATE", [FIRST_ID]);
       locked.resolve();
       await release.promise;
     });
@@ -154,67 +165,80 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       // Both edits hold their label row and wait for the same card before we release it.
       await expect
         .poll(async () => {
-          const [row] = await sql`SELECT count(*)::integer AS count FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'
-          AND query LIKE '%UPDATE memory_labels SET name%'`;
+          const {
+            rows: [row],
+          } = await pool.query<{ count: number }>(
+            `SELECT count(*)::integer AS count FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+             AND query LIKE '%UPDATE memory_labels SET name%'`,
+          );
           return row.count;
         })
         .toBe(2);
     } finally {
       release.resolve();
       await blocking;
-      await blocker.end();
     }
     expect(await edits).toMatchObject([{ status: "fulfilled" }, { status: "fulfilled" }]);
     expect((await listCards())[0]).toMatchObject({
       tags: ["Concurrent first renamed"],
       topics: ["Concurrent second renamed"],
     });
-    for (const { id } of labels) await sql`DELETE FROM memory_labels WHERE id = ${id}`;
+    for (const { id } of labels) {
+      await pool.query("DELETE FROM memory_labels WHERE id = $1", [id]);
+    }
   }, 10_000);
 
   it("exports one board state when a label rename commits between its reads", async () => {
-    await sql`TRUNCATE cards CASCADE`;
-    const [label] = await sql`INSERT INTO memory_labels (name, kind)
-      VALUES ('Snapshot before', 'tag') RETURNING id`;
+    await pool.query("TRUNCATE cards CASCADE");
+    const {
+      rows: [label],
+    } = await pool.query<{ id: string }>(
+      `INSERT INTO memory_labels (name, kind)
+       VALUES ('Snapshot before', 'tag') RETURNING id`,
+    );
     await insertCard({ ...input(FIRST_ID), tags: ["Snapshot before"] });
-    const blocker = postgres(connectionString!, { ssl, max: 1 });
     const locked = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const blocking = blocker.begin(async (transaction) => {
-      await transaction`LOCK TABLE memory_labels IN ACCESS EXCLUSIVE MODE`;
+    const blocking = runBlockingTransaction(async (blocker) => {
+      await blocker.query("LOCK TABLE memory_labels IN ACCESS EXCLUSIVE MODE");
       locked.resolve();
       await release.promise;
-      await transaction`UPDATE memory_labels SET name = 'Snapshot after' WHERE id = ${label.id}`;
+      await blocker.query("UPDATE memory_labels SET name = 'Snapshot after' WHERE id = $1", [
+        label.id,
+      ]);
     });
     await locked.promise;
     const exporting = getBoardSnapshot();
     try {
       await expect
         .poll(async () => {
-          const [row] = await sql`SELECT count(*)::integer AS count FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'
-          AND query LIKE '%FROM memory_labels label%'`;
+          const {
+            rows: [row],
+          } = await pool.query<{ count: number }>(
+            `SELECT count(*)::integer AS count FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+             AND query LIKE '%FROM memory_labels label%'`,
+          );
           return row.count;
         })
         .toBe(1);
     } finally {
       release.resolve();
       await blocking;
-      await blocker.end();
     }
     const { memories, vocabulary } = await exporting;
     expect(memories[0].tags).toEqual(["Snapshot before"]);
     expect(vocabulary.find(({ id }) => id === label.id)?.name).toBe("Snapshot before");
     expect((await listCards())[0].tags).toEqual(["Snapshot after"]);
-    await sql`DELETE FROM memory_labels WHERE id = ${label.id}`;
+    await pool.query("DELETE FROM memory_labels WHERE id = $1", [label.id]);
   });
 
   it("updates a position batch atomically without changing content timestamps", async () => {
     await insertCard(input(FIRST_ID));
     await insertCard(input(SECOND_ID));
     const contentTimestamp = new Date("2020-01-02T03:04:05.000Z");
-    await sql`UPDATE cards SET updated_at = ${contentTimestamp}`;
+    await pool.query("UPDATE cards SET updated_at = $1", [contentTimestamp]);
 
     const updated = await updateCardPositions([
       { id: FIRST_ID, position: { x: 10, y: 20 } },
@@ -242,10 +266,10 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
   });
 
   it("changes the update date only for content edits", async () => {
-    await sql`TRUNCATE cards CASCADE`;
+    await pool.query("TRUNCATE cards CASCADE");
     await insertCard(input(FIRST_ID));
     const contentTimestamp = new Date("2020-01-02T03:04:05.000Z");
-    await sql`UPDATE cards SET updated_at = ${contentTimestamp}`;
+    await pool.query("UPDATE cards SET updated_at = $1", [contentTimestamp]);
 
     const archived = await updateCard(FIRST_ID, { archived: true });
     expect(archived?.updatedAt).toBe(contentTimestamp.toISOString());
@@ -258,24 +282,28 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
   });
 
   it("persists and changes card types", async () => {
-    await sql`TRUNCATE cards CASCADE`;
+    await pool.query("TRUNCATE cards CASCADE");
     expect((await insertCard(input(FIRST_ID))).kind).toBe("idea");
     expect((await updateCard(FIRST_ID, { kind: "note" }))?.kind).toBe("note");
     expect((await listCards())[0].kind).toBe("note");
-    await expect(sql`UPDATE cards SET kind = 'task' WHERE id = ${FIRST_ID}`).rejects.toThrow();
+    await expect(
+      pool.query("UPDATE cards SET kind = 'task' WHERE id = $1", [FIRST_ID]),
+    ).rejects.toThrow();
   });
 
   it("derives links from Markdown without a stored links column", async () => {
-    await sql`TRUNCATE cards CASCADE`;
+    await pool.query("TRUNCATE cards CASCADE");
     const card = { ...input(FIRST_ID), body: "Read [this](https://example.com)." };
     expect((await insertCard(card)).links).toEqual(["https://example.com"]);
-    expect((await sql`SELECT * FROM cards WHERE id = ${FIRST_ID}`)[0]).not.toHaveProperty("links");
+    expect(
+      (await pool.query("SELECT * FROM cards WHERE id = $1", [FIRST_ID])).rows[0],
+    ).not.toHaveProperty("links");
     expect((await listCards())[0].links).toEqual(["https://example.com"]);
     expect((await updateCard(FIRST_ID, { body: "No links" }))?.links).toEqual([]);
   });
 
   it("streams authoritative snapshots and releases its listener", async () => {
-    await sql`TRUNCATE cards CASCADE`;
+    await pool.query("TRUNCATE cards CASCADE");
     const controller = new AbortController();
     const snapshots = streamCardSnapshots(listCards, controller.signal);
 

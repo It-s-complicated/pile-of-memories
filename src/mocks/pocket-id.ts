@@ -40,6 +40,7 @@ export const pocketIdHandlers = [
       userinfo_endpoint: `${OIDC_ISSUER}/api/oidc/userinfo`,
       authorization_response_iss_parameter_supported: true,
       code_challenge_methods_supported: ["S256"],
+      id_token_signing_alg_values_supported: ["ES256"],
     }),
   ),
   http.get(`${OIDC_ISSUER}/.well-known/jwks.json`, async () => {

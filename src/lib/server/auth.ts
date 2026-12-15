@@ -12,12 +12,12 @@ import { APIError } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
 import { Pool } from "pg";
 import { isApprovedAccount, OIDC_PROVIDER_ID } from "./auth-policy";
-import { databaseSsl } from "./database-options.js";
+import { databaseSslConfig } from "./database-options.js";
 
 const pool = new Pool({
   connectionString: DATABASE_CONNECTION_STRING,
   max: 2,
-  ssl: databaseSsl ? { rejectUnauthorized: false } : false,
+  ssl: databaseSslConfig,
 });
 
 export const auth = betterAuth({

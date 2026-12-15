@@ -132,6 +132,7 @@ it("signs in as the approved Pocket ID account", async () => {
   expect(provider.issuer).toBe(ISSUER);
   expect(account?.data).toMatchObject({ sub: "owner-sub" });
   expect(account?.user).toMatchObject({ name: "Mock Owner", emailVerified: true });
+  expect(provider.accountSubject({ tokens: tokens!, profile: account!.data })).toBe("owner-sub");
 });
 
 it("verifies MCP access tokens against the mocked Pocket ID JWKS endpoint", async () => {
