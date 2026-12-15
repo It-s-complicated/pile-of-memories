@@ -2,7 +2,14 @@ import { DATABASE_CONNECTION_STRING } from "$app/env/private";
 import postgres from "postgres";
 import * as z from "zod";
 import { databaseSsl } from "./database-options.js";
-import type { Card, CardChanges, CardInput, CardPositionUpdate } from "../card";
+import {
+  cardChangesSchema,
+  cardInputSchema,
+  type Card,
+  type CardChanges,
+  type CardInput,
+  type CardPositionUpdate,
+} from "../card";
 import {
   compareTagFingerprints,
   type EnrichmentAttemptFailed,
@@ -73,8 +80,10 @@ function toCard(row: CardRow): Card {
   };
 }
 
-async function findCard(id: string): Promise<Card | null> {
-  const sql = getSql();
+export async function findCard(
+  id: string,
+  sql: postgres.Sql | postgres.TransactionSql = getSql(),
+): Promise<Card | null> {
   const [row] = await sql<CardRow[]>`SELECT * FROM cards WHERE id = ${id}`;
   return row ? toCard(row) : null;
 }
@@ -134,10 +143,11 @@ export async function deleteLabel(id: string): Promise<boolean> {
   return (await withDeadlockRetry(() => sql`DELETE FROM memory_labels WHERE id = ${id}`)).count > 0;
 }
 
-export async function insertCard(card: CardInput): Promise<Card> {
-  const sql = getSql();
-  const [row] = await withDeadlockRetry(
-    () => sql<CardRow[]>`
+async function insertCardRow(
+  sql: postgres.Sql | postgres.TransactionSql,
+  card: CardInput,
+): Promise<Card> {
+  const [row] = await sql<CardRow[]>`
     INSERT INTO cards (id, kind, title, body, x, y, tags, topics, archived)
     VALUES (
       ${card.id}, ${card.kind}, ${card.title}, ${card.body}, ${card.position.x}, ${card.position.y},
@@ -145,16 +155,53 @@ export async function insertCard(card: CardInput): Promise<Card> {
     )
     ON CONFLICT (id) DO NOTHING
     RETURNING *
-  `,
-  );
+  `;
 
-  const existing = row ? toCard(row) : await findCard(card.id);
+  const existing = row ? toCard(row) : await findCard(card.id, sql);
   if (!existing) throw new Error("Card disappeared while it was being created");
   return existing;
 }
 
-export async function updateCard(id: string, changes: CardChanges): Promise<Card | null> {
+export async function insertCard(card: CardInput): Promise<Card> {
   const sql = getSql();
+  return withDeadlockRetry(() => insertCardRow(sql, card));
+}
+
+export async function insertAutoPlacedCard(
+  card: Omit<CardInput, "position">,
+  computePosition: (existingCards: Card[]) => CardInput["position"],
+): Promise<Card> {
+  const sql = getSql();
+  return withDeadlockRetry(() =>
+    sql.begin(async (transaction) => {
+      // Serialize auto-placement across concurrent callers so two inserts cannot
+      // observe the same board snapshot and choose identical coordinates.
+      await transaction`SELECT pg_advisory_xact_lock(hashtextextended('cards:auto_placement', 0))`;
+      const existingCards = await listCards(transaction);
+      const input = cardInputSchema.parse({
+        ...card,
+        position: computePosition(existingCards),
+      });
+      return insertCardRow(transaction, input);
+    }),
+  );
+}
+
+export class CardValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CardValidationError";
+  }
+}
+
+export type PartialCardChanges = Omit<CardChanges, "tags" | "topics"> & {
+  tags?: string[];
+  topics?: string[];
+};
+
+function buildCardUpdateValues(
+  changes: CardChanges,
+): Record<string, string | number | boolean | string[] | Date> {
   const values: Record<string, string | number | boolean | string[] | Date> = {};
 
   if (
@@ -178,12 +225,55 @@ export async function updateCard(id: string, changes: CardChanges): Promise<Card
   if (changes.topics !== undefined) values.topics = changes.topics;
   if (changes.archived !== undefined) values.archived = changes.archived;
 
-  const [row] = await withDeadlockRetry(
-    () => sql<CardRow[]>`
+  return values;
+}
+
+async function updateCardRow(
+  sql: postgres.Sql | postgres.TransactionSql,
+  id: string,
+  changes: CardChanges,
+): Promise<Card | null> {
+  const values = buildCardUpdateValues(changes);
+  const [row] = await sql<CardRow[]>`
     UPDATE cards SET ${sql(values)} WHERE id = ${id} RETURNING *
-  `,
-  );
+  `;
   return row ? toCard(row) : null;
+}
+
+export async function updateCard(id: string, changes: CardChanges): Promise<Card | null> {
+  const sql = getSql();
+  return withDeadlockRetry(() => updateCardRow(sql, id, changes));
+}
+
+export async function patchCard(id: string, changes: PartialCardChanges): Promise<Card | null> {
+  if ((changes.tags === undefined) === (changes.topics === undefined)) {
+    const parsed = cardChangesSchema.safeParse(changes);
+    if (!parsed.success) {
+      throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
+    }
+    return updateCard(id, parsed.data);
+  }
+
+  const sql = getSql();
+  return withDeadlockRetry(() =>
+    sql.begin(async (transaction) => {
+      const [existing] = await transaction<CardRow[]>`
+        SELECT * FROM cards WHERE id = ${id} FOR UPDATE
+      `;
+      if (!existing) return null;
+
+      const parsed = cardChangesSchema.safeParse({
+        ...changes,
+        tags: changes.tags ?? existing.tags,
+        topics: changes.topics ?? existing.topics,
+      });
+      if (!parsed.success) {
+        throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
+      }
+
+      return updateCardRow(transaction, id, parsed.data);
+    }),
+  );
 }
 
 export async function removeCard(id: string): Promise<boolean> {

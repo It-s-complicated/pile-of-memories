@@ -30,11 +30,16 @@ import {
   type ManagedLabel,
 } from "#lib/labels.js";
 import {
+  CardValidationError,
   createLabel as createLabelInDatabase,
+  findCard as findCardInDatabase,
+  insertAutoPlacedCard as insertAutoPlacedCardInDatabase,
   insertCard as insertCardInDatabase,
   listCards as listCardsFromDatabase,
   listLabels as listLabelsFromDatabase,
+  patchCard as patchCardInDatabase,
   updateCard as updateCardInDatabase,
+  type PartialCardChanges,
 } from "./database.js";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth.js";
 
@@ -191,14 +196,121 @@ function computeNextPosition(existingCards: Card[], tags: string[], topics: stri
   return findClusterPosition(activeNodes, { tags, topics }, { x: 0, y: 0 });
 }
 
+function createMutex() {
+  let tail: Promise<void> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const next = tail.then(task, task);
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+}
+
 export type MemoriesMcpDependencies = {
+  findCard?: (id: string) => Promise<Card | null>;
   listCards?: () => Promise<Card[]>;
   listLabels?: () => Promise<ManagedLabel[]>;
   insertCard?: (card: CardInput) => Promise<Card>;
+  insertAutoPlacedCard?: (
+    card: Omit<CardInput, "position">,
+    computePosition: (existingCards: Card[]) => CardInput["position"],
+  ) => Promise<Card>;
   updateCard?: (id: string, changes: CardChanges) => Promise<Card | null>;
+  patchCard?: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel?: (label: LabelInput) => Promise<ManagedLabel>;
   generateId?: () => string;
 };
+
+type ResolvedMemoriesMcpDependencies = {
+  findCard: (id: string) => Promise<Card | null>;
+  listCards: () => Promise<Card[]>;
+  listLabels: () => Promise<ManagedLabel[]>;
+  insertCard: (card: CardInput) => Promise<Card>;
+  insertAutoPlacedCard: (
+    card: Omit<CardInput, "position">,
+    computePosition: (existingCards: Card[]) => CardInput["position"],
+  ) => Promise<Card>;
+  patchCard: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
+  createLabel: (label: LabelInput) => Promise<ManagedLabel>;
+  generateId: () => string;
+};
+
+function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcpDependencies {
+  const listCards = deps.listCards ?? (() => listCardsFromDatabase());
+  const findCard =
+    deps.findCard ??
+    (deps.listCards
+      ? async (id: string) => (await listCards()).find((item) => item.id === id) ?? null
+      : (id: string) => findCardInDatabase(id));
+  const listLabels = deps.listLabels ?? (() => listLabelsFromDatabase());
+  const insertCard = deps.insertCard ?? insertCardInDatabase;
+  const updateCard = deps.updateCard ?? updateCardInDatabase;
+  const createLabel = deps.createLabel ?? createLabelInDatabase;
+  const generateId = deps.generateId ?? randomUUID;
+
+  const placementLock = createMutex();
+  const patchLock = createMutex();
+
+  const insertAutoPlacedCard: ResolvedMemoriesMcpDependencies["insertAutoPlacedCard"] =
+    deps.insertAutoPlacedCard ??
+    (deps.insertCard || deps.listCards
+      ? (card, computePosition) =>
+          placementLock(async () => {
+            const existingCards = await listCards();
+            const input = cardInputSchema.parse({
+              ...card,
+              position: computePosition(existingCards),
+            });
+            return insertCard(input);
+          })
+      : insertAutoPlacedCardInDatabase);
+
+  const patchCard: ResolvedMemoriesMcpDependencies["patchCard"] =
+    deps.patchCard ??
+    (deps.updateCard || deps.findCard || deps.listCards
+      ? async (id, changes) => {
+          if ((changes.tags === undefined) === (changes.topics === undefined)) {
+            const parsed = cardChangesSchema.safeParse(changes);
+            if (!parsed.success) {
+              throw new CardValidationError(
+                parsed.error.issues[0]?.message ?? "Invalid card update.",
+              );
+            }
+            return updateCard(id, parsed.data);
+          }
+
+          return patchLock(async () => {
+            const existing = await findCard(id);
+            if (!existing) return null;
+
+            const parsed = cardChangesSchema.safeParse({
+              ...changes,
+              tags: changes.tags ?? existing.tags,
+              topics: changes.topics ?? existing.topics,
+            });
+            if (!parsed.success) {
+              throw new CardValidationError(
+                parsed.error.issues[0]?.message ?? "Invalid card update.",
+              );
+            }
+            return updateCard(id, parsed.data);
+          });
+        }
+      : patchCardInDatabase);
+
+  return {
+    findCard,
+    listCards,
+    listLabels,
+    insertCard,
+    insertAutoPlacedCard,
+    patchCard,
+    createLabel,
+    generateId,
+  };
+}
 
 /**
  * Constructs a fresh stateless MCP server exposing Pile of Memories' read and
@@ -206,12 +318,20 @@ export type MemoriesMcpDependencies = {
  * intentionally omitted; archiving via `update_memory` is the reversible path.
  */
 export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): McpServer {
-  const listCards = deps.listCards ?? (() => listCardsFromDatabase());
-  const listLabels = deps.listLabels ?? (() => listLabelsFromDatabase());
-  const insertCard = deps.insertCard ?? insertCardInDatabase;
-  const updateCard = deps.updateCard ?? updateCardInDatabase;
-  const createLabel = deps.createLabel ?? createLabelInDatabase;
-  const generateId = deps.generateId ?? randomUUID;
+  return buildMemoriesMcpServer(resolveDependencies(deps));
+}
+
+function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServer {
+  const {
+    findCard,
+    listCards,
+    listLabels,
+    insertCard,
+    insertAutoPlacedCard,
+    patchCard,
+    createLabel,
+    generateId,
+  } = deps;
 
   const server = new McpServer(
     { name: "pile-of-memories", version: "1.0.0" },
@@ -314,7 +434,7 @@ export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): Mcp
       const denied = assertScope(ctx, MCP_READ_SCOPE);
       if (denied) return errorResult(denied);
 
-      const card = (await listCards()).find((item) => item.id === id);
+      const card = await findCard(id);
       if (!card) {
         return errorResult(`Memory card ${id} was not found.`);
       }
@@ -370,14 +490,13 @@ export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): Mcp
 
       const rawTags = args.tags ?? [];
       const rawTopics = args.topics ?? [];
-      const position = args.position ?? computeNextPosition(await listCards(), rawTags, rawTopics);
 
       const parsed = cardInputSchema.safeParse({
         id: generateId(),
         kind: args.kind ?? "memory",
         title: args.title,
         body: args.body ?? "",
-        position,
+        position: args.position ?? { x: 0, y: 0 },
         tags: rawTags,
         topics: rawTopics,
         archived: args.archived ?? false,
@@ -388,7 +507,19 @@ export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): Mcp
       }
 
       try {
-        const created = await insertCard(parsed.data);
+        let created: Card;
+        if (args.position !== undefined) {
+          created = await insertCard(parsed.data);
+        } else {
+          const { position: _placeholder, ...cardWithoutPosition } = parsed.data;
+          created = await insertAutoPlacedCard(cardWithoutPosition, (existingCards) =>
+            computeNextPosition(
+              existingCards,
+              cardWithoutPosition.tags,
+              cardWithoutPosition.topics,
+            ),
+          );
+        }
         return jsonTextResult({ memory: created });
       } catch (error) {
         if (databaseErrorCode(error) === "23503") {
@@ -434,40 +565,25 @@ export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): Mcp
         );
       }
 
-      let tags = args.tags;
-      let topics = args.topics;
-
-      // `cardChangesSchema` requires `tags` and `topics` together so combined
-      // label limits and join-table triggers stay consistent.
-      if ((tags === undefined) !== (topics === undefined)) {
-        const existing = (await listCards()).find((item) => item.id === args.id);
-        if (!existing) {
-          return errorResult(`Memory card ${args.id} was not found.`);
-        }
-        tags ??= existing.tags;
-        topics ??= existing.topics;
-      }
-
-      const parsed = cardChangesSchema.safeParse({
+      const patch: PartialCardChanges = {
         ...(args.title !== undefined && { title: args.title }),
         ...(args.body !== undefined && { body: args.body }),
         ...(args.kind !== undefined && { kind: args.kind }),
-        ...(tags !== undefined && { tags }),
-        ...(topics !== undefined && { topics }),
+        ...(args.tags !== undefined && { tags: args.tags }),
+        ...(args.topics !== undefined && { topics: args.topics }),
         ...(args.archived !== undefined && { archived: args.archived }),
-      });
-
-      if (!parsed.success) {
-        return errorResult(parsed.error.issues[0]?.message ?? "Invalid card update.");
-      }
+      };
 
       try {
-        const updated = await updateCard(args.id, parsed.data);
+        const updated = await patchCard(args.id, patch);
         if (!updated) {
           return errorResult(`Memory card ${args.id} was not found.`);
         }
         return jsonTextResult({ memory: updated });
       } catch (error) {
+        if (error instanceof CardValidationError) {
+          return errorResult(error.message);
+        }
         if (databaseErrorCode(error) === "23503") {
           return errorResult(
             "One or more tags or topics do not exist in the managed vocabulary. Call list_labels to inspect existing labels or create_label to add new ones first.",
@@ -528,5 +644,6 @@ export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): Mcp
  * per-request exchanges and 2025 Streamable HTTP traffic.
  */
 export function createMemoriesMcpHandler(deps: MemoriesMcpDependencies = {}): McpHttpHandler {
-  return createMcpHandler(() => createMemoriesMcpServer(deps), { legacy: "stateless" });
+  const resolved = resolveDependencies(deps);
+  return createMcpHandler(() => buildMemoriesMcpServer(resolved), { legacy: "stateless" });
 }

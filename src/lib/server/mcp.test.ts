@@ -21,6 +21,7 @@ const METADATA_URL = "https://memories.example.test/.well-known/oauth-protected-
 const CARD_1_ID = "00000000-0000-4000-8000-000000000001";
 const CARD_2_ID = "00000000-0000-4000-8000-000000000002";
 const CARD_NEW_ID = "00000000-0000-4000-8000-000000000003";
+const CARD_NEW_ID_2 = "00000000-0000-4000-8000-000000000004";
 
 function makeAuth(scopes: string[], clientId = "openmausbot"): AuthInfo {
   return {
@@ -75,6 +76,8 @@ function parseToolJson(rpcResponse: unknown): Record<string, unknown> {
 describe("Pile of Memories MCP server", () => {
   let cards: Card[];
   let labels: ManagedLabel[];
+  let findCard: ReturnType<typeof vi.fn<(id: string) => Promise<Card | null>>>;
+  let listCards: ReturnType<typeof vi.fn<() => Promise<Card[]>>>;
   let insertCard: ReturnType<typeof vi.fn<(card: CardInput) => Promise<Card>>>;
   let updateCard: ReturnType<
     typeof vi.fn<(id: string, changes: CardChanges) => Promise<Card | null>>
@@ -128,6 +131,9 @@ describe("Pile of Memories MCP server", () => {
       },
     ];
 
+    findCard = vi.fn(async (id: string) => cards.find((item) => item.id === id) ?? null);
+    listCards = vi.fn(async () => [...cards]);
+
     insertCard = vi.fn(async (input: CardInput) => {
       const created: Card = {
         ...input,
@@ -161,13 +167,16 @@ describe("Pile of Memories MCP server", () => {
       return created;
     });
 
+    let nextId = 0;
+    const ids = [CARD_NEW_ID, CARD_NEW_ID_2];
     handler = createMemoriesMcpHandler({
-      listCards: async () => cards,
+      findCard,
+      listCards,
       listLabels: async () => labels,
       insertCard,
       updateCard,
       createLabel,
-      generateId: () => CARD_NEW_ID,
+      generateId: () => ids[nextId++] ?? CARD_NEW_ID,
     });
   });
 
@@ -230,6 +239,7 @@ describe("Pile of Memories MCP server", () => {
     expect(allWithQuery.total).toBe(1);
     expect((allWithQuery.memories as Card[])[0]?.id).toBe(CARD_2_ID);
 
+    listCards.mockClear();
     const fetched = parseToolJson(
       (
         await rpcCall(
@@ -240,6 +250,8 @@ describe("Pile of Memories MCP server", () => {
       ).parsed,
     );
     expect((fetched.memory as Card).title).toBe("Homelab Pocket ID");
+    expect(findCard).toHaveBeenCalledWith(CARD_1_ID);
+    expect(listCards).not.toHaveBeenCalled();
 
     const topicsOnly = parseToolJson(
       (
@@ -299,6 +311,95 @@ describe("Pile of Memories MCP server", () => {
       topics: ["ai"],
       archived: true,
     });
+  });
+
+  it("serializes concurrent auto-placed create_memory calls and concurrent partial label updates", async () => {
+    const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+
+    // Add async delay to listCards/findCard/insertCard/updateCard to expose race windows.
+    listCards.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return [...cards];
+    });
+    findCard.mockImplementation(async (id: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return cards.find((item) => item.id === id) ?? null;
+    });
+    insertCard.mockImplementation(async (input: CardInput) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const created: Card = {
+        ...input,
+        links: [],
+        createdAt: "2026-12-15T00:00:00.000Z",
+        updatedAt: "2026-12-15T00:00:00.000Z",
+      };
+      cards.push(created);
+      return created;
+    });
+    updateCard.mockImplementation(async (id: string, changes: CardChanges) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const index = cards.findIndex((item) => item.id === id);
+      if (index === -1) return null;
+      const updated: Card = {
+        ...cards[index]!,
+        ...changes,
+        updatedAt: "2026-12-15T01:00:00.000Z",
+      };
+      cards[index] = updated;
+      return updated;
+    });
+
+    const [firstRes, secondRes] = await Promise.all([
+      rpcCall(
+        handler,
+        {
+          method: "tools/call",
+          params: {
+            name: "create_memory",
+            arguments: { title: "Concurrent 1", tags: ["Project"], topics: ["hosting"] },
+          },
+        },
+        rwAuth,
+      ),
+      rpcCall(
+        handler,
+        {
+          method: "tools/call",
+          params: {
+            name: "create_memory",
+            arguments: { title: "Concurrent 2", tags: ["Project"], topics: ["hosting"] },
+          },
+        },
+        rwAuth,
+      ),
+    ]);
+    const first = parseToolJson(firstRes.parsed).memory as Card;
+    const second = parseToolJson(secondRes.parsed).memory as Card;
+    expect(first.position).not.toEqual(second.position);
+
+    const [tagUpdateRes, topicUpdateRes] = await Promise.all([
+      rpcCall(
+        handler,
+        {
+          method: "tools/call",
+          params: { name: "update_memory", arguments: { id: CARD_1_ID, tags: ["Job"] } },
+        },
+        rwAuth,
+      ),
+      rpcCall(
+        handler,
+        {
+          method: "tools/call",
+          params: { name: "update_memory", arguments: { id: CARD_1_ID, topics: ["ai"] } },
+        },
+        rwAuth,
+      ),
+    ]);
+    parseToolJson(tagUpdateRes.parsed);
+    parseToolJson(topicUpdateRes.parsed);
+    const finalCard = cards.find((item) => item.id === CARD_1_ID)!;
+    expect(finalCard.tags).toEqual(["Job"]);
+    expect(finalCard.topics).toEqual(["ai"]);
   });
 
   it("maps Postgres 23503 FK errors on cards and 23505 duplicate errors on labels to actionable messages", async () => {
