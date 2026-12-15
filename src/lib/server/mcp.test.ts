@@ -4,11 +4,12 @@ import type { Card, CardChanges, CardInput } from "#lib/card.js";
 import type { LabelInput, ManagedLabel } from "#lib/labels.js";
 
 vi.mock("$app/env/private", () => ({
+  BETTER_AUTH_URL: "https://memories.example.test",
   DATABASE_CONNECTION_STRING: "postgresql://test",
   DATABASE_SSL: "false",
   OIDC_ISSUER: "https://auth.example.test",
   MCP_OAUTH_ISSUER: undefined,
-  MCP_RESOURCE_URI: undefined,
+  MCP_RESOURCE_URI: "https://memories.example.test/api/mcp",
   MCP_OAUTH_ALLOWED_SUBS: undefined,
   MCP_DEV_BYPASS: "false",
 }));
@@ -16,10 +17,12 @@ vi.mock("$app/env/private", () => ({
 import { createMemoriesMcpHandler } from "./mcp";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth";
 
-const RESOURCE_URI = "https://memories.example.test/api/mcp";
-const METADATA_URL = "https://memories.example.test/.well-known/oauth-protected-resource/api/mcp";
+const APP_ORIGIN = "https://memories.example.test";
+const RESOURCE_URI = `${APP_ORIGIN}/api/mcp`;
+const METADATA_URL = `${APP_ORIGIN}/.well-known/oauth-protected-resource/api/mcp`;
 const CARD_1_ID = "00000000-0000-4000-8000-000000000001";
 const CARD_2_ID = "00000000-0000-4000-8000-000000000002";
+const CARD_3_ID = "00000000-0000-4000-8000-000000000005";
 const CARD_NEW_ID = "00000000-0000-4000-8000-000000000003";
 const CARD_NEW_ID_2 = "00000000-0000-4000-8000-000000000004";
 
@@ -177,6 +180,7 @@ describe("Pile of Memories MCP server", () => {
       updateCard,
       createLabel,
       generateId: () => ids[nextId++] ?? CARD_NEW_ID,
+      appOrigin: APP_ORIGIN,
     });
   });
 
@@ -249,8 +253,30 @@ describe("Pile of Memories MCP server", () => {
         )
       ).parsed,
     );
-    expect((fetched.memory as Card).title).toBe("Homelab Pocket ID");
+    expect((fetched.memory as Card & { url: string }).title).toBe("Homelab Pocket ID");
+    expect((fetched.memory as Card & { url: string }).url).toBe(
+      `${APP_ORIGIN}/?memory=${CARD_1_ID}`,
+    );
+    expect(fetched.labelDetails).toEqual([
+      { name: "Project", kind: "tag", description: "Projects", usageCount: 2 },
+      { name: "hosting", kind: "topic", description: "Self-hosting", usageCount: 1 },
+    ]);
     expect(findCard).toHaveBeenCalledWith(CARD_1_ID);
+
+    // Missing cards fail fast via findCard without scanning the full board.
+    listCards.mockClear();
+    const missing = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: {
+          name: "get_memory",
+          arguments: { id: "00000000-0000-4000-8000-000000000099" },
+        },
+      },
+      readAuth,
+    );
+    expect((missing.parsed as { result: { isError?: boolean } }).result.isError).toBe(true);
     expect(listCards).not.toHaveBeenCalled();
 
     const topicsOnly = parseToolJson(
@@ -264,6 +290,74 @@ describe("Pile of Memories MCP server", () => {
     );
     expect(topicsOnly.count).toBe(1);
     expect((topicsOnly.labels as ManagedLabel[])[0]?.name).toBe("hosting");
+  });
+
+  it("includes linkedMemories, backlinks, spatial nearbyMemories, board url, and referenced labelDetails", async () => {
+    cards.push({
+      id: CARD_3_ID,
+      kind: "note",
+      title: "Remote MCP Architecture",
+      body: `Connects to [Homelab Pocket ID](?memory=${CARD_1_ID}) and [Old archived sketch](${APP_ORIGIN}/?memory=${CARD_2_ID}).`,
+      position: { x: 344, y: 0 },
+      tags: ["Project"],
+      topics: ["hosting"],
+      links: [],
+      archived: false,
+      createdAt: "2026-12-13T10:00:00.000Z",
+      updatedAt: "2026-12-14T10:00:00.000Z",
+    });
+
+    const readAuth = makeAuth([MCP_READ_SCOPE]);
+    const listed = parseToolJson(
+      (
+        await rpcCall(
+          handler,
+          {
+            method: "tools/call",
+            params: { name: "list_memories", arguments: { includeNearby: true } },
+          },
+          readAuth,
+        )
+      ).parsed,
+    );
+    const items = listed.memories as Array<{
+      id: string;
+      url: string;
+      linkedMemories: Array<{ id: string }>;
+      backlinks: Array<{ id: string }>;
+      nearbyMemories?: Array<{
+        id: string;
+        distance: number;
+        sharedTags: string[];
+        sharedTopics: string[];
+      }>;
+    }>;
+    expect(items[0]?.id).toBe(CARD_3_ID);
+    expect(items[0]?.url).toBe(`${APP_ORIGIN}/?memory=${CARD_3_ID}`);
+    expect(items[0]?.linkedMemories.map((ref) => ref.id)).toEqual([CARD_1_ID, CARD_2_ID]);
+    expect(items[0]?.nearbyMemories).toEqual([
+      {
+        id: CARD_1_ID,
+        title: "Homelab Pocket ID",
+        kind: "memory",
+        distance: 344,
+        sharedTags: ["Project"],
+        sharedTopics: ["hosting"],
+        url: `${APP_ORIGIN}/?memory=${CARD_1_ID}`,
+      },
+    ]);
+    expect(items[1]?.backlinks.map((ref) => ref.id)).toEqual([CARD_3_ID]);
+
+    const archivedRes = parseToolJson(
+      (
+        await rpcCall(
+          handler,
+          { method: "tools/call", params: { name: "get_memory", arguments: { id: CARD_2_ID } } },
+          readAuth,
+        )
+      ).parsed,
+    );
+    expect((archivedRes.memory as { nearbyMemories: unknown[] }).nearbyMemories).toEqual([]);
   });
 
   it("auto-places newly created memories without overlapping existing cards and merges tags/topics on partial update", async () => {
