@@ -24,11 +24,15 @@ import {
 } from "#lib/card.js";
 import {
   enrichmentInputSchema,
-  memorySourceIds,
   type EnrichmentInput,
   type EnrichmentOutput,
 } from "#lib/enrichment.js";
-import type { EnrichmentUsage } from "#lib/enrichment-analytics.js";
+import type {
+  EnrichmentAttemptFailed,
+  EnrichmentAttemptStarted,
+  EnrichmentAttemptSucceeded,
+  EnrichmentUsage,
+} from "#lib/enrichment-analytics.js";
 import { findClusterPosition } from "#lib/cluster-layout.js";
 import {
   labelInputSchema,
@@ -50,10 +54,19 @@ import {
   listCards as listCardsFromDatabase,
   listLabels as listLabelsFromDatabase,
   patchCard as patchCardInDatabase,
+  recordEnrichmentAttemptFailed as recordEnrichmentAttemptFailedInDatabase,
+  recordEnrichmentAttemptStarted as recordEnrichmentAttemptStartedInDatabase,
+  recordEnrichmentAttemptSucceeded as recordEnrichmentAttemptSucceededInDatabase,
   updateCard as updateCardInDatabase,
   type PartialCardChanges,
 } from "./database.js";
 import { withDeadline } from "./deadline.js";
+import {
+  buildAttemptStarted,
+  buildAttemptSucceeded,
+  hasAnalyticsFingerprintKey,
+  reportAnalyticsFailure,
+} from "./enrichment-analytics.js";
 import {
   enrichMemory as enrichMemoryWithProvider,
   EnrichmentExecutionError,
@@ -62,6 +75,7 @@ import {
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth.js";
 
 const DEFAULT_NEARBY_LIMIT = 5;
+const MAX_ENRICHMENT_SOURCES = 8;
 const ENRICHMENT_DEADLINE_MS = 60_000;
 const RELATIVE_URL_BASE = "https://memory.invalid";
 const EMPTY_ENRICHMENT_USAGE: EnrichmentUsage = {
@@ -194,6 +208,13 @@ const createMemoryInput = z.object({
     .optional()
     .describe(
       "When true, runs the server's AI enrichment pipeline on body to generate title, kind, tags, and topics from the managed vocabulary before saving. Any explicitly supplied fields override the generated values.",
+    ),
+  sourceIds: z
+    .array(cardIdSchema)
+    .max(MAX_ENRICHMENT_SOURCES)
+    .optional()
+    .describe(
+      "Optional related memory UUIDs for AI enrichment context when autoEnrich is true (also auto-detected from board ?memory=<id> links in body).",
     ),
 });
 
@@ -473,6 +494,9 @@ export type MemoriesMcpDependencies = {
   patchCard?: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel?: (label: LabelInput) => Promise<ManagedLabel>;
   enrichMemory?: EnrichMemoryProvider;
+  recordEnrichmentAttemptStarted?: (attempt: EnrichmentAttemptStarted) => Promise<void>;
+  recordEnrichmentAttemptSucceeded?: (attempt: EnrichmentAttemptSucceeded) => Promise<void>;
+  recordEnrichmentAttemptFailed?: (attempt: EnrichmentAttemptFailed) => Promise<void>;
   generateId?: () => string;
   appOrigin?: string;
 };
@@ -489,6 +513,9 @@ type ResolvedMemoriesMcpDependencies = {
   patchCard: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel: (label: LabelInput) => Promise<ManagedLabel>;
   enrichMemory: EnrichMemoryProvider;
+  recordEnrichmentAttemptStarted: (attempt: EnrichmentAttemptStarted) => Promise<void>;
+  recordEnrichmentAttemptSucceeded: (attempt: EnrichmentAttemptSucceeded) => Promise<void>;
+  recordEnrichmentAttemptFailed: (attempt: EnrichmentAttemptFailed) => Promise<void>;
   generateId: () => string;
   resolveOrigin: () => string;
 };
@@ -505,6 +532,12 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
   const updateCard = deps.updateCard ?? updateCardInDatabase;
   const createLabel = deps.createLabel ?? createLabelInDatabase;
   const enrichMemory = deps.enrichMemory ?? enrichMemoryWithProvider;
+  const recordEnrichmentAttemptStarted =
+    deps.recordEnrichmentAttemptStarted ?? recordEnrichmentAttemptStartedInDatabase;
+  const recordEnrichmentAttemptSucceeded =
+    deps.recordEnrichmentAttemptSucceeded ?? recordEnrichmentAttemptSucceededInDatabase;
+  const recordEnrichmentAttemptFailed =
+    deps.recordEnrichmentAttemptFailed ?? recordEnrichmentAttemptFailedInDatabase;
   const generateId = deps.generateId ?? randomUUID;
 
   const placementLock = createMutex();
@@ -566,6 +599,9 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
     patchCard,
     createLabel,
     enrichMemory,
+    recordEnrichmentAttemptStarted,
+    recordEnrichmentAttemptSucceeded,
+    recordEnrichmentAttemptFailed,
     generateId,
     resolveOrigin: () => deps.appOrigin ?? defaultAppOrigin(),
   };
@@ -590,6 +626,9 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     patchCard,
     createLabel,
     enrichMemory,
+    recordEnrichmentAttemptStarted,
+    recordEnrichmentAttemptSucceeded,
+    recordEnrichmentAttemptFailed,
     generateId,
     resolveOrigin,
   } = deps;
@@ -612,19 +651,31 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     }
 
     const vocabulary = await listLabels();
-    const sourceIds = parsed.data.sourceIds ?? memorySourceIds(parsed.data.description);
-    const sources = sourceIds.length ? await listCards() : [];
-    const sourceContext = sources
-      .filter((card) => sourceIds.includes(card.id))
-      .map(({ title, body, tags, topics }) => ({
-        title,
-        body: body.slice(0, 2_000),
-        tags,
-        topics,
-      }));
+    const attemptId = randomUUID();
+    const started = buildAttemptStarted(attemptId, parsed.data, vocabulary);
+    void recordEnrichmentAttemptStarted(started).catch(() =>
+      reportAnalyticsFailure("record_attempt_started"),
+    );
 
+    let execution: EnrichmentExecution;
     try {
-      const execution = await withDeadline(
+      const sourceIds =
+        parsed.data.sourceIds ??
+        extractLinkedMemoryIds(parsed.data.description, resolveOrigin()).slice(
+          0,
+          MAX_ENRICHMENT_SOURCES,
+        );
+      const sources = sourceIds.length ? await listCards() : [];
+      const sourceContext = sources
+        .filter((card) => sourceIds.includes(card.id))
+        .map(({ title, body, tags, topics }) => ({
+          title,
+          body: body.slice(0, 2_000),
+          tags,
+          topics,
+        }));
+
+      execution = await withDeadline(
         enrichMemory({ ...parsed.data, sourceContext }, vocabulary),
         ENRICHMENT_DEADLINE_MS,
         () =>
@@ -634,14 +685,35 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
             EMPTY_ENRICHMENT_USAGE,
           ),
       );
-      return { ok: true, output: execution.output, vocabulary };
-    } catch {
+    } catch (caught) {
+      const failure =
+        caught instanceof EnrichmentExecutionError
+          ? caught
+          : new EnrichmentExecutionError("unknown", 0, EMPTY_ENRICHMENT_USAGE);
+      void recordEnrichmentAttemptFailed({
+        ...started,
+        errorCode: failure.errorCode,
+        latencyMs: failure.latencyMs,
+        usage: failure.usage,
+      }).catch(() => reportAnalyticsFailure("record_attempt_failed"));
       return {
         ok: false,
         message:
           "AI enrichment is unavailable right now. Retry or pass title, kind, tags, and topics directly to create_memory.",
       };
     }
+
+    try {
+      const succeeded = buildAttemptSucceeded(started, vocabulary, execution.output, execution);
+      if (!hasAnalyticsFingerprintKey()) reportAnalyticsFailure("fingerprint_key_missing");
+      void recordEnrichmentAttemptSucceeded(succeeded).catch(() =>
+        reportAnalyticsFailure("record_attempt_succeeded"),
+      );
+    } catch {
+      reportAnalyticsFailure("build_attempt_succeeded");
+    }
+
+    return { ok: true, output: execution.output, vocabulary };
   }
 
   const server = new McpServer(
@@ -867,6 +939,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
           description: args.body ?? "",
           ...(args.title !== undefined && { title: args.title }),
           ...(args.kind !== undefined && { kind: args.kind }),
+          ...(args.sourceIds !== undefined && { sourceIds: args.sourceIds }),
         });
         if (!enriched.ok) {
           return errorResult(enriched.message);

@@ -1,9 +1,15 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Card, CardChanges, CardInput } from "#lib/card.js";
+import type {
+  EnrichmentAttemptFailed,
+  EnrichmentAttemptStarted,
+  EnrichmentAttemptSucceeded,
+} from "#lib/enrichment-analytics.js";
 import type { LabelInput, ManagedLabel } from "#lib/labels.js";
 
 vi.mock("$app/env/private", () => ({
+  ANALYTICS_FINGERPRINT_KEY: "test-analytics-fingerprint-key-at-least-32-chars",
   BETTER_AUTH_URL: "https://memories.example.test",
   DATABASE_CONNECTION_STRING: "postgresql://test",
   DATABASE_SSL: "false",
@@ -90,6 +96,15 @@ describe("Pile of Memories MCP server", () => {
   >;
   let createLabel: ReturnType<typeof vi.fn<(label: LabelInput) => Promise<ManagedLabel>>>;
   let enrichMemory: ReturnType<typeof vi.fn<EnrichMemoryProvider>>;
+  let recordEnrichmentAttemptStarted: ReturnType<
+    typeof vi.fn<(attempt: EnrichmentAttemptStarted) => Promise<void>>
+  >;
+  let recordEnrichmentAttemptSucceeded: ReturnType<
+    typeof vi.fn<(attempt: EnrichmentAttemptSucceeded) => Promise<void>>
+  >;
+  let recordEnrichmentAttemptFailed: ReturnType<
+    typeof vi.fn<(attempt: EnrichmentAttemptFailed) => Promise<void>>
+  >;
   let handler: ReturnType<typeof createMemoriesMcpHandler>;
 
   beforeEach(() => {
@@ -184,6 +199,9 @@ describe("Pile of Memories MCP server", () => {
       latencyMs: 120,
       usage: { promptTokens: 50, completionTokens: 10, totalTokens: 60, providerCost: null },
     }));
+    recordEnrichmentAttemptStarted = vi.fn(async () => undefined);
+    recordEnrichmentAttemptSucceeded = vi.fn(async () => undefined);
+    recordEnrichmentAttemptFailed = vi.fn(async () => undefined);
 
     let nextId = 0;
     const ids = [CARD_NEW_ID, CARD_NEW_ID_2];
@@ -195,6 +213,9 @@ describe("Pile of Memories MCP server", () => {
       updateCard,
       createLabel,
       enrichMemory,
+      recordEnrichmentAttemptStarted,
+      recordEnrichmentAttemptSucceeded,
+      recordEnrichmentAttemptFailed,
       generateId: () => ids[nextId++] ?? CARD_NEW_ID,
       appOrigin: APP_ORIGIN,
     });
@@ -381,16 +402,19 @@ describe("Pile of Memories MCP server", () => {
     const readAuth = makeAuth([MCP_READ_SCOPE]);
     const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
 
-    // Two-step preview: read-only scope, passes sourceContext from linked ?memory=<id> and writes nothing.
+    // Two-step preview: read-only scope, detects both absolute board URLs and root-relative links,
+    // ignores external origins, records analytics, and writes nothing.
+    const previewBody =
+      `Follow-up to [Homelab Pocket ID](${APP_ORIGIN}/?memory=${CARD_1_ID}), ` +
+      `[Archived](/?memory=${CARD_2_ID}), and ` +
+      `[External](https://other.example.test/?memory=${CARD_1_ID}).`;
     const previewRes = await rpcCall(
       handler,
       {
         method: "tools/call",
         params: {
           name: "enrich_memory",
-          arguments: {
-            body: `Follow-up to [Homelab Pocket ID](?memory=${CARD_1_ID}) about OAuth scopes.`,
-          },
+          arguments: { body: previewBody },
         },
       },
       readAuth,
@@ -409,7 +433,7 @@ describe("Pile of Memories MCP server", () => {
     expect(insertCard).not.toHaveBeenCalled();
     expect(enrichMemory).toHaveBeenCalledWith(
       expect.objectContaining({
-        description: `Follow-up to [Homelab Pocket ID](?memory=${CARD_1_ID}) about OAuth scopes.`,
+        description: previewBody,
         sourceContext: [
           {
             title: "Homelab Pocket ID",
@@ -417,12 +441,26 @@ describe("Pile of Memories MCP server", () => {
             tags: ["Project"],
             topics: ["hosting"],
           },
+          {
+            title: "Old archived sketch",
+            body: "Archived draft",
+            tags: ["Project"],
+            topics: ["ai"],
+          },
         ],
       }),
       labels,
     );
+    expect(recordEnrichmentAttemptStarted).toHaveBeenCalledTimes(1);
+    expect(recordEnrichmentAttemptSucceeded).toHaveBeenCalledTimes(1);
+    expect(recordEnrichmentAttemptSucceeded).toHaveBeenCalledWith(
+      expect.objectContaining({
+        latencyMs: 120,
+        usage: { promptTokens: 50, completionTokens: 10, totalTokens: 60, providerCost: null },
+      }),
+    );
 
-    // One-step autoEnrich: generates missing title/kind/tags/topics while honoring explicit overrides.
+    // One-step autoEnrich: detects absolute board URLs (or explicit sourceIds) and honors overrides.
     const createdRes = await rpcCall(
       handler,
       {
@@ -430,7 +468,7 @@ describe("Pile of Memories MCP server", () => {
         params: {
           name: "create_memory",
           arguments: {
-            body: "Set up Coolify preview URLs for MCP testing.",
+            body: `Set up Coolify preview URLs for [Homelab Pocket ID](${APP_ORIGIN}/?memory=${CARD_1_ID}).`,
             kind: "idea",
             autoEnrich: true,
           },
@@ -446,6 +484,21 @@ describe("Pile of Memories MCP server", () => {
     expect(created.tags).toEqual(["Project"]);
     expect(created.topics).toEqual(["hosting"]);
     expect(created.url).toBe(`${APP_ORIGIN}/?memory=${CARD_NEW_ID}`);
+    expect(enrichMemory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sourceContext: [
+          {
+            title: "Homelab Pocket ID",
+            body: "Passkey OIDC provider at https://auth.example.test",
+            tags: ["Project"],
+            topics: ["hosting"],
+          },
+        ],
+      }),
+      labels,
+    );
+    expect(recordEnrichmentAttemptStarted).toHaveBeenCalledTimes(2);
+    expect(recordEnrichmentAttemptSucceeded).toHaveBeenCalledTimes(2);
 
     // Omitting title without autoEnrich fails cleanly with guidance.
     const missingTitle = await rpcCall(
@@ -465,7 +518,7 @@ describe("Pile of Memories MCP server", () => {
     expect(missingTitleResult.isError).toBe(true);
     expect(missingTitleResult.content[0]?.text).toContain("autoEnrich");
 
-    // Provider outage returns an actionable error without creating a partial card.
+    // Provider outage records a failed attempt and returns an actionable error without saving.
     enrichMemory.mockRejectedValueOnce(
       new EnrichmentExecutionError("provider_timeout", 60_000, {
         promptTokens: null,
@@ -491,6 +544,14 @@ describe("Pile of Memories MCP server", () => {
     expect(failedResult.isError).toBe(true);
     expect(failedResult.content[0]?.text).toContain("AI enrichment is unavailable");
     expect(insertCard).toHaveBeenCalledTimes(1);
+    expect(recordEnrichmentAttemptStarted).toHaveBeenCalledTimes(3);
+    expect(recordEnrichmentAttemptFailed).toHaveBeenCalledTimes(1);
+    expect(recordEnrichmentAttemptFailed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        errorCode: "provider_timeout",
+        latencyMs: 60_000,
+      }),
+    );
   });
 
   it("auto-places newly created memories without overlapping existing cards and merges tags/topics on partial update", async () => {

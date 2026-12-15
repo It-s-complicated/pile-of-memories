@@ -8,6 +8,7 @@ const { authenticateMcpRequest, listCards } = vi.hoisted(() => ({
 }));
 
 vi.mock("$app/env/private", () => ({
+  ANALYTICS_FINGERPRINT_KEY: "test-analytics-fingerprint-key-at-least-32-chars",
   BETTER_AUTH_URL: "https://memories.example.test",
   DATABASE_CONNECTION_STRING: "postgresql://test",
   DATABASE_SSL: "false",
@@ -38,6 +39,9 @@ vi.mock("#lib/server/database.js", () => ({
   updateCard: vi.fn(),
   patchCard: vi.fn(),
   createLabel: vi.fn(),
+  recordEnrichmentAttemptStarted: vi.fn(async () => undefined),
+  recordEnrichmentAttemptSucceeded: vi.fn(async () => undefined),
+  recordEnrichmentAttemptFailed: vi.fn(async () => undefined),
 }));
 
 import { DELETE, fallback, GET, OPTIONS, POST } from "./+server";
