@@ -8,6 +8,7 @@ const { authenticateMcpRequest, listCards } = vi.hoisted(() => ({
 }));
 
 vi.mock("$app/env/private", () => ({
+  BETTER_AUTH_URL: "https://memories.example.test",
   DATABASE_CONNECTION_STRING: "postgresql://test",
   DATABASE_SSL: "false",
   OIDC_ISSUER: "https://auth.example.test",
@@ -15,6 +16,8 @@ vi.mock("$app/env/private", () => ({
   MCP_RESOURCE_URI: undefined,
   MCP_OAUTH_ALLOWED_SUBS: undefined,
   MCP_DEV_BYPASS: "false",
+  OPENCODE_API_KEY: "test",
+  TYPESAFE_API_KEY: "test",
 }));
 
 vi.mock("#lib/server/mcp-auth.js", async (importOriginal) => {

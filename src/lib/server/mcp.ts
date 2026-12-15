@@ -22,6 +22,13 @@ import {
   type CardKind,
   type MemoryListSettings,
 } from "#lib/card.js";
+import {
+  enrichmentInputSchema,
+  memorySourceIds,
+  type EnrichmentInput,
+  type EnrichmentOutput,
+} from "#lib/enrichment.js";
+import type { EnrichmentUsage } from "#lib/enrichment-analytics.js";
 import { findClusterPosition } from "#lib/cluster-layout.js";
 import {
   labelInputSchema,
@@ -29,6 +36,7 @@ import {
   MAX_LABEL_DESCRIPTION_LENGTH,
   MAX_LABEL_LENGTH,
   MAX_LABELS,
+  type LabelDefinition,
   type LabelInput,
   type LabelKind,
   type ManagedLabel,
@@ -45,10 +53,23 @@ import {
   updateCard as updateCardInDatabase,
   type PartialCardChanges,
 } from "./database.js";
+import { withDeadline } from "./deadline.js";
+import {
+  enrichMemory as enrichMemoryWithProvider,
+  EnrichmentExecutionError,
+  type EnrichmentExecution,
+} from "./enrichment.js";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth.js";
 
 const DEFAULT_NEARBY_LIMIT = 5;
+const ENRICHMENT_DEADLINE_MS = 60_000;
 const RELATIVE_URL_BASE = "https://memory.invalid";
+const EMPTY_ENRICHMENT_USAGE: EnrichmentUsage = {
+  promptTokens: null,
+  completionTokens: null,
+  totalTokens: null,
+  providerCost: null,
+};
 const databaseErrorSchema = z.object({ code: z.string() }).loose();
 
 const rawLabelSchema = z.string().min(1).max(MAX_LABEL_LENGTH);
@@ -125,22 +146,55 @@ const listLabelsInput = z.object({
     .describe('Optional filter: "tag" or "topic". Omit to return all managed labels.'),
 });
 
+const enrichMemoryInput = z.object({
+  body: z.string().min(1).max(8_000).describe("Raw memory text or markdown to analyze."),
+  title: z
+    .string()
+    .min(1)
+    .max(80)
+    .optional()
+    .describe("Optional pre-chosen title; when supplied, title generation is skipped."),
+  kind: cardKindSchema.optional().describe('Optional kind override: "memory", "idea", or "note".'),
+  sourceIds: z
+    .array(cardIdSchema)
+    .max(8)
+    .optional()
+    .describe(
+      "Optional related memory UUIDs for context (also auto-detected from ?memory=<id> links in body).",
+    ),
+});
+
 const createMemoryInput = z.object({
-  title: z.string().min(1).describe("Card title."),
-  body: z.string().optional().describe("Markdown body text (default: empty string)."),
-  kind: cardKindSchema.optional().describe('Card kind: "memory" (default), "idea", or "note".'),
+  title: z.string().min(1).optional().describe("Card title. Required unless autoEnrich is true."),
+  body: z
+    .string()
+    .optional()
+    .describe("Markdown body text (default: empty string; required when autoEnrich is true)."),
+  kind: cardKindSchema
+    .optional()
+    .describe(
+      'Card kind: "memory" (default), "idea", or "note". When autoEnrich is true and omitted, inferred automatically.',
+    ),
   tags: rawLabelsArraySchema
     .optional()
-    .describe("Existing managed tag names (check list_labels or create with create_label first)."),
+    .describe(
+      "Existing managed tag names (check list_labels or create with create_label first). When autoEnrich is true and omitted, chosen automatically from the managed vocabulary.",
+    ),
   topics: rawLabelsArraySchema
     .optional()
     .describe(
-      "Existing managed topic names (check list_labels or create with create_label first).",
+      "Existing managed topic names (check list_labels or create with create_label first). When autoEnrich is true and omitted, chosen automatically from the managed vocabulary.",
     ),
   archived: z.boolean().optional().describe("Whether the card starts archived (default: false)."),
   position: positionInputSchema
     .optional()
     .describe("Optional canvas { x, y }. Omit to auto-place near similar cards without overlap."),
+  autoEnrich: z
+    .boolean()
+    .optional()
+    .describe(
+      "When true, runs the server's AI enrichment pipeline on body to generate title, kind, tags, and topics from the managed vocabulary before saving. Any explicitly supplied fields override the generated values.",
+    ),
 });
 
 const updateMemoryInput = z.object({
@@ -360,7 +414,7 @@ function resolveLabelDetails(cards: Card[], vocabulary: ManagedLabel[]): LabelDe
     }));
 }
 
-function enrichMemory(
+function attachMemoryContext(
   card: Card,
   allCards: Card[],
   graph: ReturnType<typeof buildLinkGraph>,
@@ -401,6 +455,11 @@ function createMutex() {
   };
 }
 
+export type EnrichMemoryProvider = (
+  input: EnrichmentInput & { sourceContext?: Pick<Card, "title" | "body" | "tags" | "topics">[] },
+  vocabulary: LabelDefinition[],
+) => Promise<EnrichmentExecution>;
+
 export type MemoriesMcpDependencies = {
   findCard?: (id: string) => Promise<Card | null>;
   listCards?: () => Promise<Card[]>;
@@ -413,6 +472,7 @@ export type MemoriesMcpDependencies = {
   updateCard?: (id: string, changes: CardChanges) => Promise<Card | null>;
   patchCard?: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel?: (label: LabelInput) => Promise<ManagedLabel>;
+  enrichMemory?: EnrichMemoryProvider;
   generateId?: () => string;
   appOrigin?: string;
 };
@@ -428,6 +488,7 @@ type ResolvedMemoriesMcpDependencies = {
   ) => Promise<Card>;
   patchCard: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel: (label: LabelInput) => Promise<ManagedLabel>;
+  enrichMemory: EnrichMemoryProvider;
   generateId: () => string;
   resolveOrigin: () => string;
 };
@@ -443,6 +504,7 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
   const insertCard = deps.insertCard ?? insertCardInDatabase;
   const updateCard = deps.updateCard ?? updateCardInDatabase;
   const createLabel = deps.createLabel ?? createLabelInDatabase;
+  const enrichMemory = deps.enrichMemory ?? enrichMemoryWithProvider;
   const generateId = deps.generateId ?? randomUUID;
 
   const placementLock = createMutex();
@@ -503,6 +565,7 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
     insertAutoPlacedCard,
     patchCard,
     createLabel,
+    enrichMemory,
     generateId,
     resolveOrigin: () => deps.appOrigin ?? defaultAppOrigin(),
   };
@@ -526,15 +589,66 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     insertAutoPlacedCard,
     patchCard,
     createLabel,
+    enrichMemory,
     generateId,
     resolveOrigin,
   } = deps;
+
+  async function runServerEnrichment(raw: {
+    description: string;
+    title?: string;
+    kind?: CardKind;
+    sourceIds?: string[];
+  }): Promise<
+    | { ok: true; output: EnrichmentOutput; vocabulary: ManagedLabel[] }
+    | { ok: false; message: string }
+  > {
+    const parsed = enrichmentInputSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        message: parsed.error.issues[0]?.message ?? "Invalid enrichment input.",
+      };
+    }
+
+    const vocabulary = await listLabels();
+    const sourceIds = parsed.data.sourceIds ?? memorySourceIds(parsed.data.description);
+    const sources = sourceIds.length ? await listCards() : [];
+    const sourceContext = sources
+      .filter((card) => sourceIds.includes(card.id))
+      .map(({ title, body, tags, topics }) => ({
+        title,
+        body: body.slice(0, 2_000),
+        tags,
+        topics,
+      }));
+
+    try {
+      const execution = await withDeadline(
+        enrichMemory({ ...parsed.data, sourceContext }, vocabulary),
+        ENRICHMENT_DEADLINE_MS,
+        () =>
+          new EnrichmentExecutionError(
+            "provider_timeout",
+            ENRICHMENT_DEADLINE_MS,
+            EMPTY_ENRICHMENT_USAGE,
+          ),
+      );
+      return { ok: true, output: execution.output, vocabulary };
+    } catch {
+      return {
+        ok: false,
+        message:
+          "AI enrichment is unavailable right now. Retry or pass title, kind, tags, and topics directly to create_memory.",
+      };
+    }
+  }
 
   const server = new McpServer(
     { name: "pile-of-memories", version: "1.0.0" },
     {
       instructions:
-        "Personal spatial memory board storing markdown cards (memory, idea, note) organized with managed tags and topics. Each memory includes a direct board `url` (?memory=<id>), outgoing `linkedMemories`, incoming `backlinks`, and referenced `labelDetails`. Use `get_memory` (or `list_memories` with `includeNearby: true`) to also see spatially nearby cards on the canvas. Check `list_labels` before assigning tags or topics, or add new vocabulary with `create_label`. Hard deletes are not exposed; archive cards with `update_memory({ id, archived: true })`.",
+        "Personal spatial memory board storing markdown cards (memory, idea, note) organized with managed tags and topics. Each memory includes a direct board `url` (?memory=<id>), outgoing `linkedMemories`, incoming `backlinks`, and referenced `labelDetails`. Use `get_memory` (or `list_memories` with `includeNearby: true`) to also see spatially nearby cards on the canvas. To capture raw text using the board's own AI title/tag/topic pipeline, either preview first with `enrich_memory` then call `create_memory`, or call `create_memory` directly with `autoEnrich: true`. Check `list_labels` before assigning manual tags or topics, or add new vocabulary with `create_label`. Hard deletes are not exposed; archive cards with `update_memory({ id, archived: true })`.",
     },
   );
 
@@ -611,7 +725,9 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         count: page.length,
         offset,
         limit,
-        memories: page.map((card) => enrichMemory(card, allCards, graph, origin, nearbyLimit)),
+        memories: page.map((card) =>
+          attachMemoryContext(card, allCards, graph, origin, nearbyLimit),
+        ),
         labelDetails: resolveLabelDetails(page, vocabulary),
       });
     },
@@ -645,7 +761,13 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
       const origin = resolveOrigin();
       const graph = buildLinkGraph(allCards, origin);
       return jsonTextResult({
-        memory: enrichMemory(card, allCards, graph, origin, nearbyLimit ?? DEFAULT_NEARBY_LIMIT),
+        memory: attachMemoryContext(
+          card,
+          allCards,
+          graph,
+          origin,
+          nearbyLimit ?? DEFAULT_NEARBY_LIMIT,
+        ),
         labelDetails: resolveLabelDetails([card], vocabulary),
       });
     },
@@ -679,11 +801,49 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
   );
 
   server.registerTool(
+    "enrich_memory",
+    {
+      title: "Enrich memory draft",
+      description:
+        "Preview the board's AI enrichment pipeline on raw memory text without saving. Returns suggested title, kind, tags, and topics from the managed vocabulary (plus definitions for the suggested labels) so you can review or tweak before calling create_memory.",
+      inputSchema: enrichMemoryInput,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      scopeChallenge: requireReadScope,
+    },
+    async (args, ctx) => {
+      const denied = assertScope(ctx, MCP_READ_SCOPE);
+      if (denied) return errorResult(denied);
+
+      const enriched = await runServerEnrichment({
+        description: args.body,
+        ...(args.title !== undefined && { title: args.title }),
+        ...(args.kind !== undefined && { kind: args.kind }),
+        ...(args.sourceIds !== undefined && { sourceIds: args.sourceIds }),
+      });
+      if (!enriched.ok) {
+        return errorResult(enriched.message);
+      }
+
+      const { output, vocabulary } = enriched;
+      const syntheticCard = { tags: output.tags, topics: output.topics } as Card;
+      return jsonTextResult({
+        ...output,
+        labelDetails: resolveLabelDetails([syntheticCard], vocabulary),
+      });
+    },
+  );
+
+  server.registerTool(
     "create_memory",
     {
       title: "Create memory",
       description:
-        "Create a new memory, idea, or note card on the board. Automatically places the card near related cards without overlap when position is omitted.",
+        "Create a new memory, idea, or note card on the board. Automatically places the card near related cards without overlap when position is omitted. Set autoEnrich: true to run the server's AI enrichment pipeline on body (generating title, kind, tags, and topics from the managed vocabulary; explicit fields override generated values).",
       inputSchema: createMemoryInput,
       annotations: {
         readOnlyHint: false,
@@ -697,17 +857,38 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
       const denied = assertScope(ctx, MCP_WRITE_SCOPE);
       if (denied) return errorResult(denied);
 
-      const rawTags = args.tags ?? [];
-      const rawTopics = args.topics ?? [];
+      let title = args.title;
+      let kind = args.kind;
+      let rawTags = args.tags;
+      let rawTopics = args.topics;
+
+      if (args.autoEnrich) {
+        const enriched = await runServerEnrichment({
+          description: args.body ?? "",
+          ...(args.title !== undefined && { title: args.title }),
+          ...(args.kind !== undefined && { kind: args.kind }),
+        });
+        if (!enriched.ok) {
+          return errorResult(enriched.message);
+        }
+        title = title?.trim() ? title : enriched.output.title;
+        kind = kind ?? enriched.output.kind;
+        rawTags = rawTags ?? enriched.output.tags;
+        rawTopics = rawTopics ?? enriched.output.topics;
+      } else if (!title?.trim()) {
+        return errorResult(
+          "Provide a non-empty title, or set autoEnrich: true with a non-empty body to generate title, kind, tags, and topics automatically.",
+        );
+      }
 
       const parsed = cardInputSchema.safeParse({
         id: generateId(),
-        kind: args.kind ?? "memory",
-        title: args.title,
+        kind: kind ?? "memory",
+        title,
         body: args.body ?? "",
         position: args.position ?? { x: 0, y: 0 },
-        tags: rawTags,
-        topics: rawTopics,
+        tags: rawTags ?? [],
+        topics: rawTopics ?? [],
         archived: args.archived ?? false,
       });
 
@@ -731,6 +912,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         }
         return jsonTextResult({
           memory: { ...created, url: memoryUrl(resolveOrigin(), created.id) },
+          ...(args.autoEnrich ? { enriched: true } : {}),
         });
       } catch (error) {
         if (databaseErrorCode(error) === "23503") {
