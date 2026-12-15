@@ -1,3 +1,4 @@
+import { BETTER_AUTH_URL, MCP_RESOURCE_URI } from "$app/env/private";
 import { randomUUID } from "node:crypto";
 import {
   createMcpHandler,
@@ -7,6 +8,7 @@ import {
   type ScopeChallengeHandler,
   type ServerContext,
 } from "@modelcontextprotocol/server";
+import { Lexer, marked, type TokensList } from "marked";
 import * as z from "zod";
 import {
   cardChangesSchema,
@@ -17,6 +19,7 @@ import {
   type Card,
   type CardChanges,
   type CardInput,
+  type CardKind,
   type MemoryListSettings,
 } from "#lib/card.js";
 import { findClusterPosition } from "#lib/cluster-layout.js";
@@ -27,6 +30,7 @@ import {
   MAX_LABEL_LENGTH,
   MAX_LABELS,
   type LabelInput,
+  type LabelKind,
   type ManagedLabel,
 } from "#lib/labels.js";
 import {
@@ -43,6 +47,8 @@ import {
 } from "./database.js";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth.js";
 
+const DEFAULT_NEARBY_LIMIT = 5;
+const RELATIVE_URL_BASE = "https://memory.invalid";
 const databaseErrorSchema = z.object({ code: z.string() }).loose();
 
 const rawLabelSchema = z.string().min(1).max(MAX_LABEL_LENGTH);
@@ -92,10 +98,25 @@ const listMemoriesInput = z.object({
     .optional()
     .describe("Maximum number of memories to return (1-200, default: 50)."),
   offset: z.number().int().min(0).optional().describe("Pagination offset (default: 0)."),
+  includeNearby: z
+    .boolean()
+    .optional()
+    .describe(
+      "Include closest neighboring cards on the spatial board for each memory (default: false; always included on get_memory).",
+    ),
 });
 
 const getMemoryInput = z.object({
   id: cardIdSchema.describe("UUIDv4 of the memory card to fetch."),
+  nearbyLimit: z
+    .number()
+    .int()
+    .min(0)
+    .max(20)
+    .optional()
+    .describe(
+      `Maximum number of spatially nearby cards to include (0-20, default: ${DEFAULT_NEARBY_LIMIT}).`,
+    ),
 });
 
 const listLabelsInput = z.object({
@@ -185,6 +206,178 @@ function databaseErrorCode(error: unknown): string | undefined {
   return databaseErrorSchema.safeParse(error).data?.code;
 }
 
+type MemoryReference = {
+  id: string;
+  title: string;
+  kind: CardKind;
+  archived: boolean;
+  url: string;
+};
+
+type NearbyMemory = {
+  id: string;
+  title: string;
+  kind: CardKind;
+  distance: number;
+  sharedTags: string[];
+  sharedTopics: string[];
+  url: string;
+};
+
+type LabelDetail = {
+  name: string;
+  kind: LabelKind;
+  description: string;
+  usageCount: number;
+};
+
+type EnrichedMemory = Card & {
+  url: string;
+  linkedMemories: MemoryReference[];
+  backlinks: MemoryReference[];
+  nearbyMemories?: NearbyMemory[];
+};
+
+function defaultAppOrigin(): string {
+  const candidate = MCP_RESOURCE_URI ?? BETTER_AUTH_URL;
+  return new URL(candidate).origin;
+}
+
+function memoryUrl(origin: string, id: string): string {
+  const url = new URL("/", origin);
+  url.searchParams.set("memory", id);
+  return url.href;
+}
+
+function toMemoryReference(card: Card, origin: string): MemoryReference {
+  return {
+    id: card.id,
+    title: card.title,
+    kind: card.kind,
+    archived: card.archived,
+    url: memoryUrl(origin, card.id),
+  };
+}
+
+/**
+ * Extracts internal `?memory=<uuid>` references from markdown links in `body`,
+ * matching relative board links (e.g. `?memory=<id>`, `/?memory=<id>`) as well
+ * as full URLs on the board's own origin.
+ */
+function extractLinkedMemoryIds(body: string, origin: string): string[] {
+  if (!body.includes("memory=")) return [];
+  const tokens = Lexer.lex(body, { gfm: true, breaks: true }) as TokensList;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+
+  void marked.walkTokens(tokens, (token) => {
+    if (token.type !== "link" || typeof token.href !== "string") return;
+    let parsed: URL;
+    try {
+      parsed = new URL(token.href, RELATIVE_URL_BASE);
+    } catch {
+      return;
+    }
+    if (parsed.origin !== RELATIVE_URL_BASE && parsed.origin !== origin) return;
+    const rawId = parsed.searchParams.get("memory");
+    const result = cardIdSchema.safeParse(rawId);
+    if (!result.success || seen.has(result.data)) return;
+    seen.add(result.data);
+    ids.push(result.data);
+  });
+
+  return ids;
+}
+
+function buildLinkGraph(cards: Card[], origin: string) {
+  const byId = new Map(cards.map((card) => [card.id, card]));
+  const outgoing = new Map<string, MemoryReference[]>();
+  const incoming = new Map<string, MemoryReference[]>();
+
+  for (const card of cards) {
+    const refs: MemoryReference[] = [];
+    for (const targetId of extractLinkedMemoryIds(card.body, origin)) {
+      if (targetId === card.id) continue;
+      const target = byId.get(targetId);
+      if (!target) continue;
+      refs.push(toMemoryReference(target, origin));
+      const existingBacklinks = incoming.get(targetId) ?? [];
+      existingBacklinks.push(toMemoryReference(card, origin));
+      incoming.set(targetId, existingBacklinks);
+    }
+    outgoing.set(card.id, refs);
+  }
+
+  return { outgoing, incoming };
+}
+
+function findNearbyMemories(
+  card: Card,
+  allCards: Card[],
+  origin: string,
+  limit: number,
+): NearbyMemory[] {
+  if (card.archived || limit <= 0) return [];
+  const tagSet = new Set(card.tags.map((tag) => tag.toLowerCase()));
+  const topicSet = new Set(card.topics.map((topic) => topic.toLowerCase()));
+
+  return allCards
+    .filter((other) => !other.archived && other.id !== card.id)
+    .map((other) => ({
+      other,
+      distance: Math.round(
+        Math.hypot(other.position.x - card.position.x, other.position.y - card.position.y),
+      ),
+    }))
+    .toSorted((a, b) => a.distance - b.distance || a.other.id.localeCompare(b.other.id))
+    .slice(0, limit)
+    .map(({ other, distance }) => ({
+      id: other.id,
+      title: other.title,
+      kind: other.kind,
+      distance,
+      sharedTags: other.tags.filter((tag) => tagSet.has(tag.toLowerCase())),
+      sharedTopics: other.topics.filter((topic) => topicSet.has(topic.toLowerCase())),
+      url: memoryUrl(origin, other.id),
+    }));
+}
+
+function resolveLabelDetails(cards: Card[], vocabulary: ManagedLabel[]): LabelDetail[] {
+  const referenced = new Set<string>();
+  for (const card of cards) {
+    for (const tag of card.tags) referenced.add(tag.toLowerCase());
+    for (const topic of card.topics) referenced.add(topic.toLowerCase());
+  }
+  if (referenced.size === 0) return [];
+
+  return vocabulary
+    .filter((label) => referenced.has(label.name.toLowerCase()))
+    .map(({ name, kind, description, usageCount }) => ({
+      name,
+      kind,
+      description,
+      usageCount,
+    }));
+}
+
+function enrichMemory(
+  card: Card,
+  allCards: Card[],
+  graph: ReturnType<typeof buildLinkGraph>,
+  origin: string,
+  nearbyLimit?: number,
+): EnrichedMemory {
+  return {
+    ...card,
+    url: memoryUrl(origin, card.id),
+    linkedMemories: graph.outgoing.get(card.id) ?? [],
+    backlinks: graph.incoming.get(card.id) ?? [],
+    ...(nearbyLimit !== undefined && {
+      nearbyMemories: findNearbyMemories(card, allCards, origin, nearbyLimit),
+    }),
+  };
+}
+
 function computeNextPosition(existingCards: Card[], tags: string[], topics: string[]) {
   const activeNodes = existingCards
     .filter((card) => !card.archived)
@@ -221,6 +414,7 @@ export type MemoriesMcpDependencies = {
   patchCard?: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel?: (label: LabelInput) => Promise<ManagedLabel>;
   generateId?: () => string;
+  appOrigin?: string;
 };
 
 type ResolvedMemoriesMcpDependencies = {
@@ -235,6 +429,7 @@ type ResolvedMemoriesMcpDependencies = {
   patchCard: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel: (label: LabelInput) => Promise<ManagedLabel>;
   generateId: () => string;
+  resolveOrigin: () => string;
 };
 
 function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcpDependencies {
@@ -309,6 +504,7 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
     patchCard,
     createLabel,
     generateId,
+    resolveOrigin: () => deps.appOrigin ?? defaultAppOrigin(),
   };
 }
 
@@ -331,13 +527,14 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     patchCard,
     createLabel,
     generateId,
+    resolveOrigin,
   } = deps;
 
   const server = new McpServer(
     { name: "pile-of-memories", version: "1.0.0" },
     {
       instructions:
-        "Personal spatial memory board storing markdown cards (memory, idea, note) organized with managed tags and topics. Check list_labels before assigning tags or topics, or add new vocabulary with create_label. Hard deletes are not exposed; archive cards with update_memory({ id, archived: true }).",
+        "Personal spatial memory board storing markdown cards (memory, idea, note) organized with managed tags and topics. Each memory includes a direct board `url` (?memory=<id>), outgoing `linkedMemories`, incoming `backlinks`, and referenced `labelDetails`. Use `get_memory` (or `list_memories` with `includeNearby: true`) to also see spatially nearby cards on the canvas. Check `list_labels` before assigning tags or topics, or add new vocabulary with `create_label`. Hard deletes are not exposed; archive cards with `update_memory({ id, archived: true })`.",
     },
   );
 
@@ -346,7 +543,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     {
       title: "List memories",
       description:
-        "List memory cards filtered by kind, tags, topics, archived status, and text query, with sorting and pagination.",
+        "List memory cards filtered by kind, tags, topics, archived status, and text query, with sorting, pagination, direct board URLs, internal linkedMemories/backlinks, optional spatial nearbyMemories, and definitions for referenced labels.",
       inputSchema: listMemoriesInput,
       annotations: {
         readOnlyHint: true,
@@ -372,7 +569,8 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         (args.topics ?? []).map((topic) => topic.trim().toLowerCase()).filter(Boolean),
       );
 
-      let cards = await listCards();
+      const [allCards, vocabulary] = await Promise.all([listCards(), listLabels()]);
+      let cards = allCards;
 
       if (archivedMode === "false") {
         cards = cards.filter((card) => !card.archived);
@@ -404,13 +602,17 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         tags: [],
       });
       const page = sorted.slice(offset, offset + limit);
+      const origin = resolveOrigin();
+      const graph = buildLinkGraph(allCards, origin);
+      const nearbyLimit = args.includeNearby ? DEFAULT_NEARBY_LIMIT : undefined;
 
       return jsonTextResult({
         total: sorted.length,
         count: page.length,
         offset,
         limit,
-        memories: page,
+        memories: page.map((card) => enrichMemory(card, allCards, graph, origin, nearbyLimit)),
+        labelDetails: resolveLabelDetails(page, vocabulary),
       });
     },
   );
@@ -420,7 +622,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     {
       title: "Get memory",
       description:
-        "Fetch a single memory card by UUID with full markdown body, links, tags, topics, and position.",
+        "Fetch a single memory card by UUID with full markdown body, direct board URL, external links, internal linkedMemories and backlinks, spatially nearbyMemories on the canvas, and definitions for its tags and topics.",
       inputSchema: getMemoryInput,
       annotations: {
         readOnlyHint: true,
@@ -430,7 +632,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
       },
       scopeChallenge: requireReadScope,
     },
-    async ({ id }, ctx) => {
+    async ({ id, nearbyLimit }, ctx) => {
       const denied = assertScope(ctx, MCP_READ_SCOPE);
       if (denied) return errorResult(denied);
 
@@ -438,7 +640,14 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
       if (!card) {
         return errorResult(`Memory card ${id} was not found.`);
       }
-      return jsonTextResult({ memory: card });
+
+      const [allCards, vocabulary] = await Promise.all([listCards(), listLabels()]);
+      const origin = resolveOrigin();
+      const graph = buildLinkGraph(allCards, origin);
+      return jsonTextResult({
+        memory: enrichMemory(card, allCards, graph, origin, nearbyLimit ?? DEFAULT_NEARBY_LIMIT),
+        labelDetails: resolveLabelDetails([card], vocabulary),
+      });
     },
   );
 
@@ -520,7 +729,9 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
             ),
           );
         }
-        return jsonTextResult({ memory: created });
+        return jsonTextResult({
+          memory: { ...created, url: memoryUrl(resolveOrigin(), created.id) },
+        });
       } catch (error) {
         if (databaseErrorCode(error) === "23503") {
           return errorResult(
@@ -579,7 +790,9 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         if (!updated) {
           return errorResult(`Memory card ${args.id} was not found.`);
         }
-        return jsonTextResult({ memory: updated });
+        return jsonTextResult({
+          memory: { ...updated, url: memoryUrl(resolveOrigin(), updated.id) },
+        });
       } catch (error) {
         if (error instanceof CardValidationError) {
           return errorResult(error.message);
