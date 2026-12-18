@@ -7,6 +7,7 @@ dist
 .netlify
 docs
 .env
-.agents/skills
+.agents/skills/*
+!.agents/skills/board-review/
 
 .vitest/
