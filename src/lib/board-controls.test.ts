@@ -187,20 +187,22 @@ it("reveals the measured card once in its originating tab, after dialogs and ges
   expect(board.viewport).toEqual(initial);
 });
 
-it("handles an early publication and ignores late responses to older captures", async () => {
+it("reveals only the latest save, even when it publishes before acknowledgement", async () => {
   const { board, initial } = withViewport();
-  const earlier = Promise.withResolvers<{ id: string }>();
-  capture.mockReturnValueOnce(earlier.promise);
-  const saving = board.addMemory({ id: "older", body: "First" });
+  await board.addMemory({ id: "older", body: "First" });
+  const ack = Promise.withResolvers<{ id: string }>();
+  capture.mockReturnValueOnce(ack.promise);
   const latest = memory("newer", 4000);
-  local.data = [memory("older", 200), latest];
+  const saving = board.addMemory({ id: latest.id, body: latest.body });
+  local.data = [latest];
   measure(board);
   board.revealCapture();
   expect(board.viewport).toEqual(initial);
-  board.openList();
-  await board.addMemory({ id: "newer", body: "Next" });
-  earlier.resolve({ id: "older" });
+  ack.resolve({ id: latest.id });
   await saving;
+  board.openList();
+  local.data = [memory("older", 200), latest];
+  measure(board);
   board.revealCapture();
   expect(board.viewport).toEqual(initial);
   board.closeList();

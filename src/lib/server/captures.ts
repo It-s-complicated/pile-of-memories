@@ -1,7 +1,7 @@
 import * as z from "zod";
 import { captureInputSchema, cardInputSchema, type CaptureInput } from "../card";
 import { fallbackTitle, type EnrichmentOutput } from "../enrichment";
-import { MAX_LABELS, type LabelDefinition } from "../labels";
+import type { LabelDefinition } from "../labels";
 import { getPool, listCards, recordExplorationEvent, withPlacementLock } from "./database";
 import { placeMemory } from "./placement";
 
@@ -11,17 +11,15 @@ export async function saveCapture(
   input: CaptureInput,
 ): Promise<"saved" | "changed" | "unavailable"> {
   const { position, ...content } = captureInputSchema.parse(input);
-  const { id, tags = [], topics = [] } = content;
+  const { id } = content;
   const serialized = JSON.stringify(content);
   const db = getPool();
   const inserted = await db.query(
-    `INSERT INTO memory_captures (id, fingerprint, pending, supplied_label_ids)
-     SELECT $1, sha256(convert_to($2, 'UTF8')), $3, ARRAY(
-       SELECT id FROM unnest($4::text[]) WITH ORDINALITY AS supplied(label, ord)
-       JOIN memory_labels ON lower(name) = lower(label) ORDER BY ord
-     ) WHERE NOT EXISTS (SELECT 1 FROM cards WHERE id = $1)
+    `INSERT INTO memory_captures (id, fingerprint, pending)
+     SELECT $1, sha256(convert_to($2, 'UTF8')), $3
+     WHERE NOT EXISTS (SELECT 1 FROM cards WHERE id = $1)
      ON CONFLICT DO NOTHING`,
-    [id, serialized, { ...content, position }, [...tags, ...topics]],
+    [id, serialized, { ...content, position }],
   );
   if (inserted.rowCount) return "saved";
 
@@ -39,7 +37,6 @@ export async function saveCapture(
 type CaptureLease = {
   input: CaptureInput;
   attempts: number;
-  suppliedLabelIds: string[];
 };
 
 // The next due time doubles as crash recovery. A later claim increments attempts,
@@ -54,7 +51,7 @@ export async function claimCapture(): Promise<CaptureLease | null> {
        SELECT id FROM memory_captures WHERE next_attempt_at <= now()
        ORDER BY next_attempt_at, captured_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
      )
-     RETURNING pending AS input, attempts, supplied_label_ids AS "suppliedLabelIds"`,
+     RETURNING pending AS input, attempts`,
   );
   return row ?? null;
 }
@@ -73,23 +70,22 @@ export type CaptureEnrichment = {
 };
 
 export async function publishCapture(
-  { input, attempts, suppliedLabelIds }: CaptureLease,
+  { input, attempts }: CaptureLease,
   enrichment?: CaptureEnrichment,
 ): Promise<boolean> {
   const suggested = new Set([
     ...(enrichment?.output.tags ?? []),
     ...(enrichment?.output.topics ?? []),
   ]);
-  const suggestedIds =
+  const ids =
     enrichment?.vocabulary.filter(({ name }) => suggested.has(name)).map(({ id }) => id) ?? [];
-  const ids = [...new Set([...suppliedLabelIds, ...suggestedIds])];
   return withPlacementLock(async (client) => {
     // Resolve identities, not old names: follow renames and retypes, ignore deleted
     // labels even if their names have been reused. Lock through the assignment trigger.
     const { rows: labels } = await client.query<Pick<LabelDefinition, "kind" | "name">>(
       `SELECT name, kind FROM memory_labels WHERE id = ANY($1::uuid[])
-       ORDER BY array_position($1::uuid[], id) LIMIT $2 FOR SHARE`,
-      [ids, MAX_LABELS],
+       ORDER BY array_position($1::uuid[], id) FOR SHARE`,
+      [ids],
     );
     const assignments = {
       tags: labels.filter(({ kind }) => kind === "tag").map(({ name }) => name),
@@ -127,7 +123,7 @@ export async function publishCapture(
     );
     if (!result.rowCount) return false;
     await client.query(
-      `UPDATE memory_captures SET pending = NULL, next_attempt_at = NULL, supplied_label_ids = '{}'
+      `UPDATE memory_captures SET pending = NULL, next_attempt_at = NULL
        WHERE id = $1`,
       [card.id],
     );

@@ -6,7 +6,6 @@ CREATE TABLE IF NOT EXISTS memory_captures (
   id uuid PRIMARY KEY,
   fingerprint bytea,
   pending jsonb,
-  supplied_label_ids uuid[] NOT NULL,
   captured_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   attempts integer NOT NULL DEFAULT 0,
   next_attempt_at timestamptz DEFAULT now(),

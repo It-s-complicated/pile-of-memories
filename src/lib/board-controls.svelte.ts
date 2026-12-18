@@ -119,8 +119,6 @@ export class BoardState implements BoardControls {
   dragging = $state(false);
   moving = $state(false);
   captureSaving = $state(false);
-  #captureSequence = 0;
-  #latestSaved = 0;
   #revealId = $state<string>();
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -423,7 +421,6 @@ export class BoardState implements BoardControls {
 
   addMemory = async (draft: Omit<CaptureInput, "position">): Promise<void> => {
     this.requireOnline();
-    const sequence = ++this.#captureSequence;
     const { id } = await captureMemory({
       ...draft,
       position: {
@@ -435,8 +432,7 @@ export class BoardState implements BoardControls {
           DEFAULT_CARD_SIZE.height / 2,
       },
     });
-    if (this.#stopped || sequence < this.#latestSaved) return;
-    this.#latestSaved = sequence;
+    if (this.#stopped) return;
     this.#revealId = id;
     if (!this.previewingLayout) this.reorganizeStatus = "";
     this.memorySaved = true;

@@ -138,8 +138,7 @@ export async function getBoardSnapshot() {
       pendingMemories: (
         await client.query(
           `SELECT id, pending->>'body' AS body, captured_at AS "createdAt",
-          pending->>'title' AS title, pending->>'kind' AS kind, pending->'tags' AS tags,
-          pending->'topics' AS topics, pending->'sourceIds' AS "sourceIds"
+          pending->>'title' AS title, pending->>'kind' AS kind, pending->'sourceIds' AS "sourceIds"
          FROM memory_captures WHERE pending IS NOT NULL ORDER BY captured_at, id`,
         )
       ).rows,

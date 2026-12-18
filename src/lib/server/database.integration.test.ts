@@ -154,8 +154,6 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
         createdAt: expect.any(Date),
         title: null,
         kind: null,
-        tags: null,
-        topics: null,
         sourceIds: null,
       },
     ]);
@@ -198,7 +196,6 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       body: "Idea body",
       title: "My idea",
       kind: "idea" as const,
-      tags: ["Project", "No such label"],
       position: { x: 20, y: 30 },
     };
     await saveCapture(capture);
@@ -220,7 +217,7 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     expect(await claimCapture()).toBeNull();
     await expire();
     await expect(processNextCapture()).resolves.toBe(true);
-    expect(await listCards()).toMatchObject([{ ...capture, tags: ["Project"] }]);
+    expect(await listCards()).toMatchObject([{ ...capture, tags: [], topics: [] }]);
     expect(await publishCapture(third)).toBe(false);
     expect(await overdueCaptureCount()).toBe(0);
     await removeCard(capture.id);

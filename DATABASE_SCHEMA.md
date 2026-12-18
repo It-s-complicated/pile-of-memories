@@ -27,23 +27,22 @@ card data or event history. The label catalog publishes on the same channel.
 ## Saved captures
 
 Each `memory_captures` row starts with a validated pending payload: Markdown, supplied metadata,
-source/exploration context and a fallback point. The row also stores resolved label IDs and the
-capture time. Only pending payloads enter the version-3 export, read in the same repeatable-read
-transaction as cards and labels. They never enter live snapshots. RLS and revocations restrict access.
+source/exploration context and a fallback point. The row also stores the capture time. The version-3
+export reads pending payloads in the same repeatable-read transaction as cards and labels. They never
+enter live snapshots. RLS and revocations restrict access.
 
 The UUID primary key deduplicates concurrent inserts. PostgreSQL computes a SHA-256 digest of the
-normalized request (including the random UUID, excluding the viewport). After publication the payload
-and label IDs are cleared. The digest distinguishes a matching retry from a changed draft even after
-the card has been edited. Permanent deletion clears the digest but retains the UUID to prevent
-resurrection. No analytics secret is involved.
+normalized request (including the random UUID, excluding the viewport). The digest distinguishes a
+matching retry from a changed draft even after the card has been edited. Permanent deletion clears
+the digest but retains the UUID to prevent resurrection. No analytics secret is involved.
 
 A single committed `SKIP LOCKED` claim advances `next_attempt_at` by 90 seconds and increments
 `attempts`. Retry and publication require the same attempt number before its deadline. Enrichment
 runs outside the transaction. Publication takes the placement lock, resolves surviving label IDs under
-row locks and uses the current board. Supplied labels precede suggestions. In one transaction it
-inserts the card with the original Markdown and timestamp and clears the pending payload. The existing
-card trigger invalidates snapshots on commit. Failure rolls back both
-changes; the worker can reclaim a timed-out attempt. A pending payload with no next attempt needs manual repair.
+row locks and uses the current board. A single transaction inserts the card with the original Markdown
+and timestamp and clears the pending payload. The existing card trigger invalidates snapshots on commit.
+Failure rolls back both changes; the worker can reclaim a timed-out attempt. A pending payload with no
+next attempt needs manual repair.
 
 ## Managed vocabulary
 

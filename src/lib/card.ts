@@ -106,26 +106,19 @@ function validDatabaseText(value: string) {
   return !value.includes("\0") && value.isWellFormed();
 }
 
-export const captureInputSchema = z
-  .strictObject({
-    id: cardIdSchema,
-    // Preserve Markdown indentation, line breaks and trailing spaces verbatim.
-    body: z
-      .string()
-      .max(8000)
-      .refine((body) => !!body.trim() && validDatabaseText(body)),
-    position: positionSchema,
-    title: z.string().trim().min(1).max(80).refine(validDatabaseText).optional(),
-    kind: cardKindSchema.optional(),
-    tags: labelsSchema.refine((labels) => labels.every(validDatabaseText)).optional(),
-    topics: labelsSchema.refine((labels) => labels.every(validDatabaseText)).optional(),
-    sourceIds: z.array(cardIdSchema).max(8).optional(),
-    exploration: explorationOriginSchema.optional(),
-  })
-  .refine(({ tags, topics }) => (tags?.length ?? 0) + (topics?.length ?? 0) <= MAX_LABELS, {
-    message: "Too many labels",
-    path: ["tags"],
-  });
+export const captureInputSchema = z.strictObject({
+  id: cardIdSchema,
+  // Preserve Markdown indentation, line breaks and trailing spaces verbatim.
+  body: z
+    .string()
+    .max(8000)
+    .refine((body) => !!body.trim() && validDatabaseText(body)),
+  position: positionSchema,
+  title: z.string().trim().min(1).max(80).refine(validDatabaseText).optional(),
+  kind: cardKindSchema.optional(),
+  sourceIds: z.array(cardIdSchema).max(8).optional(),
+  exploration: explorationOriginSchema.optional(),
+});
 export type CaptureInput = z.infer<typeof captureInputSchema>;
 
 export const updateCardCommandSchema = z
