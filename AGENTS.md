@@ -37,9 +37,15 @@ Memory cards are Svelte Flow nodes with `type === "memory"`.
 
 ## Constraints
 
-- Keep changes small and app-shaped.
+- Keep changes small and app-shaped. Before coding, state the behavior needed today and check the platform, installed framework and library APIs, and existing app code. Reuse what fits.
 - Prefer Svelte Flow APIs over custom canvas code.
 - Prefer Zod schemas with inferred types over hand-written runtime validators and type guards.
+- Test observable behavior, not implementation details. Never reproduce the production algorithm to compute expected results. A behavior-preserving rewrite should leave tests green.
+
+## Pull requests and review
+
+- Use the [PR template](.github/pull_request_template.md) even when creating a PR from a CLI or agent. For each custom alternative to existing functionality, new dependency, or substantial new abstraction, explain in the PR body what simpler option was considered, which requirement it misses, and why the added cost is justified. Write “None” if there are no exceptions.
+- When reviewing a diff or PR, or before marking a change ready, use the [board-review skill](.agents/skills/board-review/SKILL.md) for both **correctness** and **simplicity**. Assign one role to each independent reviewer. If reviewing alone, do two separate passes. Either role can block approval.
 
 ## Guidance Map
 
