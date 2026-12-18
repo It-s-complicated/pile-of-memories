@@ -38,6 +38,7 @@
     "@sveltejs/adapter-node": "6.0.2",
     "@sveltejs/kit": "3.2.0",
     "@tanstack/browser-db-sqlite-persistence": "^1.0.0-rc.1.10",
+    "@tanstack/intent": "^0.5.7",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@typescript/native-preview": "npm:typescript@7.1.1-rc",
@@ -62,9 +63,16 @@
   },
   "intent": {
     "skills": [
-      "@tanstack/ai",
-      "@tanstack/db",
-      "@tanstack/svelte-db"
+      "@tanstack/ai#ai-core",
+      "@tanstack/ai#ai-core/adapter-configuration",
+      "@tanstack/ai#ai-core/middleware",
+      "@tanstack/ai#ai-core/structured-outputs",
+      "@tanstack/db#db-core",
+      "@tanstack/db#db-core/collection-setup",
+      "@tanstack/db#db-core/custom-adapter",
+      "@tanstack/db#db-core/live-queries",
+      "@tanstack/db#db-core/persistence",
+      "@tanstack/svelte-db#svelte-db"
     ]
   }
 }
