@@ -1,5 +1,7 @@
 /** Reports abandonment only once the outcome of any in-flight save is known. */
 export function createDraftLifecycle(onCancel: () => void) {
+  // A retry after a lost response must refer to the same capture.
+  let id = crypto.randomUUID();
   let dismissed = false;
   let saved = false;
   let cancelled = false;
@@ -12,16 +14,22 @@ export function createDraftLifecycle(onCancel: () => void) {
   }
 
   return {
+    get dismissed() {
+      return dismissed;
+    },
     dismiss(): void {
       dismissed = true;
       reportCancellation();
     },
-    async save(create: () => Promise<boolean>): Promise<boolean> {
+    // Only after an explicit conflict, never for a network failure.
+    renewId(): void {
+      id = crypto.randomUUID();
+    },
+    async save(create: (id: string) => Promise<void>): Promise<void> {
       pendingSaves += 1;
       try {
-        const created = await create();
-        saved ||= created;
-        return created;
+        await create(id);
+        saved = true;
       } finally {
         pendingSaves -= 1;
         reportCancellation();

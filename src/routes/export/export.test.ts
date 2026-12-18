@@ -26,7 +26,10 @@ const vocabulary: ManagedLabel[] = [
 ];
 
 const { getBoardSnapshot, getRequestEvent } = vi.hoisted(() => ({
-  getBoardSnapshot: vi.fn<() => Promise<{ memories: Card[]; vocabulary: ManagedLabel[] }>>(),
+  getBoardSnapshot:
+    vi.fn<
+      () => Promise<{ memories: Card[]; vocabulary: ManagedLabel[]; pendingMemories: object[] }>
+    >(),
   getRequestEvent: vi.fn(),
 }));
 vi.mock("#lib/server/database.js", () => ({ getBoardSnapshot }));
@@ -37,7 +40,7 @@ import { GET } from "./+server";
 beforeEach(() => {
   vi.resetAllMocks();
   getRequestEvent.mockReturnValue({ locals: { user: { id: "owner" } } });
-  getBoardSnapshot.mockResolvedValue({ memories: [], vocabulary });
+  getBoardSnapshot.mockResolvedValue({ memories: [], vocabulary, pendingMemories: [] });
 });
 
 it("downloads every saved field, archived memories and the full label vocabulary", async () => {
@@ -58,7 +61,10 @@ it("downloads every saved field, archived memories and the full label vocabulary
     memory,
     { ...memory, id: "ef39515f-49b7-483d-84d9-a1f91eec85ab", archived: true },
   ];
-  getBoardSnapshot.mockResolvedValue({ memories, vocabulary });
+  const pendingMemories = [
+    { id: crypto.randomUUID(), body: "Still saved", createdAt: memory.createdAt },
+  ];
+  getBoardSnapshot.mockResolvedValue({ memories, vocabulary, pendingMemories });
   const response = await GET();
   const data = await response.json();
   expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
@@ -67,7 +73,8 @@ it("downloads every saved field, archived memories and the full label vocabulary
   );
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(data).toEqual({
-    version: 2,
+    version: 3,
+    pendingMemories,
     exportedAt: expect.any(String),
     memories,
     labels: vocabulary.map(({ usageCount: _usageCount, ...label }) => label),

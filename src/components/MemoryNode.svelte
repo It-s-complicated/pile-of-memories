@@ -13,7 +13,6 @@
   import { getCardPersistence } from "#lib/card-persistence.js";
   import { getBoardControls } from "#lib/board-controls.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
-  import { showModal } from "#lib/dialog.js";
   import { enrichMemory } from "#lib/enrichment.remote.js";
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor, type MemoryNode } from "#lib/scene.js";
@@ -157,7 +156,7 @@
     {#if !browse}
       <div class="card-actions nodrag">
         <button type="button" class="edit-button" onclick={explore} disabled={!board.canOpenMemories}>Explore</button>
-        <button type="button" class="edit-button" onclick={openEditor}>Edit</button>
+        <button type="button" class="edit-button" onclick={openEditor} disabled={!board.canEditBoard}>Edit</button>
       </div>
     {/if}
   </header>
@@ -192,6 +191,7 @@
       type="button"
       class="read-card"
       aria-label={`Read ${data.title || "Untitled memory"}`}
+      disabled={!board.canOpenMemories}
       onclick={() => (readOpen = true)}
     ></button>
   {/if}
@@ -202,7 +202,7 @@
     class="memory-dialog nodrag nopan nowheel"
     aria-labelledby={`read-memory-${id}`}
     onclose={closeReader}
-    {@attach showModal}
+    {@attach board.showCardDialog}
   >
     <form method="dialog">
       <header><h2 id={`read-memory-${id}`}>{data.title || "Untitled memory"}</h2></header>
@@ -228,7 +228,7 @@
     class="memory-dialog nodrag nowheel"
     aria-labelledby={`edit-memory-${id}`}
     onclose={closeEditor}
-    {@attach showModal}
+    {@attach board.showCardDialog}
   >
     <form {...editForm.enhance(save)}>
       <input {...editForm.fields.id.as("hidden", id)} />

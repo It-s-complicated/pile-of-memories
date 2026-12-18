@@ -17,12 +17,13 @@
   import { parseMarkdown } from "../lib/markdown";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
 
-  let { seedId, cards, onclose, onsave, active = true }: {
+  let { seedId, cards, onclose, onsave, active = true, memorySaved = false }: {
     seedId: string;
     cards: Card[];
     onclose: () => void;
     onsave: (draft: IdeaDraft) => void;
     active?: boolean;
+    memorySaved?: boolean;
   } = $props();
 
   const dialogId = $props.id();
@@ -307,6 +308,7 @@
     </div>
 
     <footer>
+      {#if memorySaved}<span class="count" role="status">Memory saved</span>{/if}
       <button type="button" class="secondary-button" onclick={onclose}>Close</button>
       <button type="button" class="card-button" onclick={reflect} disabled={reflecting || !seed || !selectedCards.length}>
         {#if reflecting}Reflecting…{:else if selectedCards.length === 1}Reflect on this card{:else}Reflect on {selectedCards.length} cards{/if}

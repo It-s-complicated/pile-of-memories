@@ -1,18 +1,39 @@
 import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import type { Card, CardInput } from "../card";
 import {
   insertCard,
+  insertAutoPlacedCard,
+  patchCard,
+  recordEnrichmentAttemptFailed,
+  recordEnrichmentAttemptSucceeded,
   listCards,
+  listLabels,
   removeCard,
   updateCard,
   updateCardPositions,
   updateLabel,
   getBoardSnapshot,
 } from "./database";
+import {
+  claimCapture,
+  overdueCaptureCount,
+  publishCapture,
+  retryCapture,
+  saveCapture,
+} from "./captures";
+import { processNextCapture } from "./capture-worker";
+import { placeMemory } from "./placement";
+import { enrichMemory, EnrichmentExecutionError } from "./enrichment";
+import { MAX_LABELS } from "../labels";
 import { streamCardSnapshots } from "./card-changes";
 import { withDeadline } from "./deadline";
+
+vi.mock("./enrichment", async (original) => ({
+  ...(await original<typeof import("./enrichment")>()),
+  enrichMemory: vi.fn(),
+}));
 
 const connectionString = process.env.DATABASE_CONNECTION_STRING;
 const ssl = process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false };
@@ -88,20 +109,363 @@ async function runBlockingTransaction(work: (client: Client) => Promise<void>): 
 
 describeIntegration("PostgreSQL card integration", { concurrent: false }, () => {
   beforeAll(async () => {
+    if (!new URL(connectionString!).pathname.endsWith("_test")) {
+      throw new Error("Use a disposable database ending in _test");
+    }
     pool = new Pool({ connectionString: connectionString!, ssl, max: 1 });
     for (const file of [
       "../../../migrations/0001_cards.sql",
+      "../../../migrations/0003_enrichment_analytics.sql",
       "../../../migrations/0004_card_kind.sql",
       "../../../migrations/0005_drop_card_links.sql",
       "../../../migrations/0006_managed_labels.sql",
+      "../../../migrations/0007_exploration_analytics.sql",
+      "../../../migrations/0009_memory_captures.sql",
     ]) {
       await pool.query(await readFile(new URL(file, import.meta.url), "utf8"));
     }
-    await pool.query("TRUNCATE cards CASCADE");
+    await pool.query("TRUNCATE cards, memory_captures CASCADE");
   });
 
   afterAll(async () => {
     await pool?.end();
+  });
+
+  it("commits once, exports exact pending Markdown without job state, then streams only the finished card", async () => {
+    const capture = {
+      id: crypto.randomUUID(),
+      body: "    code  \r\n\r\n\tSecond line 👋  ",
+      position: { x: 25, y: -70 },
+    };
+    expect(await Promise.all([saveCapture(capture), saveCapture(capture)])).toEqual([
+      "saved",
+      "saved",
+    ]);
+    expect(await saveCapture({ ...capture, body: "Different" })).toBe("changed");
+    expect(await listCards()).toEqual([]);
+    const lease = (await claimCapture())!;
+    expect(await claimCapture()).toBeNull();
+    const snapshot = await getBoardSnapshot();
+    expect(snapshot.memories).toEqual([]);
+    expect(snapshot.pendingMemories).toEqual([
+      {
+        id: capture.id,
+        body: capture.body,
+        createdAt: expect.any(Date),
+        title: null,
+        kind: null,
+        sourceIds: null,
+      },
+    ]);
+
+    const controller = new AbortController();
+    const stream = streamCardSnapshots(listCards, controller.signal);
+    try {
+      expect(await nextSnapshot(stream)).toEqual([]);
+      expect(await nextSnapshot(stream)).toEqual([]);
+      expect(await publishCapture(lease)).toBe(true);
+      const capturedAt = snapshot.pendingMemories[0].createdAt.toISOString();
+      expect(await nextSnapshot(stream)).toMatchObject([
+        {
+          ...capture,
+          title: "code",
+          kind: "memory",
+          createdAt: capturedAt,
+          updatedAt: capturedAt,
+        },
+      ]);
+    } finally {
+      controller.abort();
+      await stream.return(undefined);
+    }
+    expect((await getBoardSnapshot()).pendingMemories).toEqual([]);
+    await updateCard(capture.id, { body: "Edited" });
+    expect(await saveCapture({ ...capture, position: { x: 999, y: 999 } })).toBe("saved");
+    expect(await saveCapture({ ...capture, body: "A changed draft" })).toBe("changed");
+    expect(await publishCapture(lease)).toBe(false);
+    expect(await claimCapture()).toBeNull();
+    expect(await listCards()).toMatchObject([{ body: "Edited" }]);
+    await removeCard(capture.id);
+    expect(await saveCapture(capture)).toBe("unavailable");
+    expect(await claimCapture()).toBeNull();
+  });
+
+  it("recovers expired leases, fences stale retries and replies and falls back after a final crash", async () => {
+    const capture = {
+      id: crypto.randomUUID(),
+      body: "Idea body",
+      title: "My idea",
+      kind: "idea" as const,
+      position: { x: 20, y: 30 },
+    };
+    await saveCapture(capture);
+    const first = (await claimCapture())!;
+    await retryCapture(first);
+    expect(await claimCapture()).toBeNull();
+    await pool.query(
+      "UPDATE memory_captures SET next_attempt_at = now(), captured_at = now() - interval '6 minutes' WHERE pending IS NOT NULL",
+    );
+    expect(await overdueCaptureCount()).toBe(1);
+    const second = (await claimCapture())!;
+    const expire = () =>
+      pool.query("UPDATE memory_captures SET next_attempt_at = now() WHERE pending IS NOT NULL");
+    await expire();
+    expect(await publishCapture(second)).toBe(false);
+    const third = (await claimCapture())!;
+    await retryCapture(second);
+    expect(await publishCapture(second)).toBe(false);
+    expect(await claimCapture()).toBeNull();
+    await expire();
+    await expect(processNextCapture()).resolves.toBe(true);
+    expect(await listCards()).toMatchObject([{ ...capture, tags: [], topics: [] }]);
+    expect(await publishCapture(third)).toBe(false);
+    expect(await overdueCaptureCount()).toBe(0);
+    await removeCard(capture.id);
+  });
+
+  it("clears stale analytics when an attempt outcome changes", async () => {
+    const attempt = {
+      id: crypto.randomUUID(),
+      provider: "test-provider",
+      model: "test-model",
+      promptVersion: "v1",
+      latencyMs: 125,
+      inputCharacterCount: 20,
+      existingTagCount: 2,
+      usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15, providerCost: 0.01 },
+      generatedTitleFingerprint: "title-fingerprint",
+      generatedTagFingerprints: ["tag-fingerprint"],
+      generatedTagCount: 1,
+      vocabularyReuseCount: 0,
+    };
+
+    const outcome = async () =>
+      (
+        await pool.query(
+          "SELECT status, error_code, generated_title_fingerprint, total_tokens FROM analytics_ai_enrichment_attempts WHERE id = $1",
+          [attempt.id],
+        )
+      ).rows;
+    await recordEnrichmentAttemptSucceeded(attempt);
+    await recordEnrichmentAttemptFailed({
+      ...attempt,
+      errorCode: "provider_timeout",
+      usage: { promptTokens: null, completionTokens: null, totalTokens: null, providerCost: null },
+    });
+    expect(await outcome()).toEqual([
+      {
+        status: "failed",
+        error_code: "provider_timeout",
+        generated_title_fingerprint: null,
+        total_tokens: null,
+      },
+    ]);
+    await recordEnrichmentAttemptSucceeded(attempt);
+    expect(await outcome()).toEqual([
+      {
+        status: "succeeded",
+        error_code: null,
+        generated_title_fingerprint: "title-fingerprint",
+        total_tokens: 15,
+      },
+    ]);
+  });
+
+  it("publishes an idea and its save event once, without recording a review", async () => {
+    const runId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO analytics_ai_exploration_runs
+      (id, session_id, operation, status, provider, model, selected_card_count, question_character_count)
+      VALUES ($1,$2,'reflection','started','test','test',1,0)`,
+      [runId, sessionId],
+    );
+    await saveCapture({
+      id,
+      body: "An idea",
+      title: "Keep me",
+      kind: "idea",
+      position: { x: 0, y: 0 },
+      exploration: { runId, sessionId, ideaIndex: 1, sourceCardCount: 1 },
+    });
+    vi.mocked(enrichMemory).mockResolvedValueOnce({
+      output: { title: "Suggested", kind: "note", tags: ["Project"], topics: ["AI"] },
+      latencyMs: 10,
+      usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15, providerCost: null },
+    });
+    await processNextCapture();
+    await processNextCapture();
+    expect(await listCards()).toMatchObject([
+      { id, body: "An idea", title: "Keep me", kind: "idea", tags: ["Project"], topics: ["AI"] },
+    ]);
+    expect(
+      (
+        await pool.query(
+          "SELECT card_id, event FROM analytics_ai_exploration_events WHERE run_id=$1",
+          [runId],
+        )
+      ).rows,
+    ).toEqual([{ card_id: id, event: "idea_saved" }]);
+    expect(
+      (await pool.query("SELECT 1 FROM analytics_ai_enrichment_reviews WHERE card_id=$1", [id]))
+        .rows,
+    ).toEqual([]);
+    await removeCard(id);
+  });
+
+  it("retries a provider outage, then publishes one fallback without logging private text", async () => {
+    const capture = {
+      id: crypto.randomUUID(),
+      body: "Private Markdown\nMore text",
+      position: { x: 0, y: 0 },
+    };
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await saveCapture(capture);
+      vi.mocked(enrichMemory).mockRejectedValue(new Error(capture.body));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await processNextCapture();
+        expect(await listCards()).toEqual([]);
+        expect((await getBoardSnapshot()).pendingMemories).toMatchObject([{ body: capture.body }]);
+        await pool.query("UPDATE memory_captures SET next_attempt_at = now() WHERE id = $1", [
+          capture.id,
+        ]);
+      }
+      await processNextCapture();
+      await processNextCapture();
+      expect(await listCards()).toMatchObject([
+        { ...capture, title: "Private Markdown", kind: "memory" },
+      ]);
+      expect((await getBoardSnapshot()).pendingMemories).toEqual([]);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("Private Markdown");
+    } finally {
+      log.mockRestore();
+      vi.mocked(enrichMemory).mockReset();
+      await removeCard(capture.id);
+    }
+  });
+
+  it("publishes supplied metadata immediately when providers aren't configured", async () => {
+    const capture = {
+      id: crypto.randomUUID(),
+      body: "Original",
+      title: "Keep this idea",
+      kind: "idea" as const,
+      position: { x: 0, y: 0 },
+    };
+    await saveCapture(capture);
+    vi.mocked(enrichMemory).mockRejectedValueOnce(
+      new EnrichmentExecutionError("configuration_missing", 0, {
+        promptTokens: null,
+        completionTokens: null,
+        totalTokens: null,
+        providerCost: null,
+      }),
+    );
+    await processNextCapture();
+    expect(await listCards()).toMatchObject([capture]);
+    await removeCard(capture.id);
+  });
+
+  it("preserves conflicting Markdown for repair without retrying or reporting a backlog", async () => {
+    const conflict = { id: crypto.randomUUID(), body: "Preserved", position: { x: 0, y: 0 } };
+    await saveCapture(conflict);
+    await insertCard(input(conflict.id));
+    expect(await publishCapture((await claimCapture())!)).toBe(false);
+    expect(await claimCapture()).toBeNull();
+    expect((await getBoardSnapshot()).pendingMemories).toMatchObject([{ body: "Preserved" }]);
+    await pool.query("UPDATE memory_captures SET captured_at = now() - interval '6 minutes'");
+    expect(await overdueCaptureCount()).toBe(0);
+    expect(await listCards()).toMatchObject([{ id: conflict.id, body: "Body" }]);
+    await pool.query("TRUNCATE cards, memory_captures CASCADE");
+  });
+
+  it("serializes publication with layout Apply even before the next snapshot arrives", async () => {
+    const before = await insertCard(input(crypto.randomUUID()));
+    const expected = [{ id: before.id, position: before.position }];
+    const proposed = [{ id: before.id, position: { x: 1000, y: 0 } }];
+    const capture = { id: crypto.randomUUID(), body: "Incoming", position: proposed[0].position };
+    await saveCapture(capture);
+    const lease = (await claimCapture())!;
+    const [published, applied] = await Promise.all([
+      publishCapture(lease),
+      updateCardPositions(proposed, expected),
+    ]);
+    expect(published).toBe(true);
+    const cards = await listCards();
+    expect(cards[0].position).toEqual(applied ? proposed[0].position : before.position);
+    expect(cards[1].position).not.toEqual(cards[0].position);
+    expect(await updateCardPositions(proposed, expected)).toBeNull();
+    await pool.query("TRUNCATE cards, memory_captures CASCADE");
+  });
+
+  it("rechecks label identities and places simultaneous publications without moving existing cards", async () => {
+    const { rows: labels } = await pool.query(
+      "INSERT INTO memory_labels (name, kind) VALUES ('Old area','tag'), ('Gone','topic') RETURNING id",
+    );
+    const anchor = await insertCard({
+      ...input(crypto.randomUUID()),
+      tags: ["Old area"],
+      position: { x: 4000, y: -200 },
+    });
+    const vocabulary = await listLabels();
+    const enrichment = {
+      vocabulary,
+      output: { title: "New", kind: "note" as const, tags: ["Old area"], topics: ["Gone"] },
+    };
+    const captures = Array.from({ length: 4 }, () => ({
+      id: crypto.randomUUID(),
+      body: "Text",
+      position: { x: 0, y: 0 },
+    }));
+    await Promise.all(captures.map(saveCapture));
+    const leases = await Promise.all(captures.map(() => claimCapture()));
+    await pool.query("UPDATE memory_labels SET name = 'Current', kind = 'topic' WHERE id = $1", [
+      labels[0].id,
+    ]);
+    await pool.query("DELETE FROM memory_labels WHERE id = $1", [labels[1].id]);
+    await pool.query("INSERT INTO memory_labels (name, kind) VALUES ('Gone','topic')");
+    expect(await Promise.all(leases.map((lease) => publishCapture(lease!, enrichment)))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    const cards = await listCards();
+    expect(cards.find(({ id }) => id === anchor.id)?.position).toEqual(anchor.position);
+    expect(new Set(cards.map(({ position }) => JSON.stringify(position))).size).toBe(5);
+    for (const card of cards) {
+      expect(card.position.x).toBeGreaterThan(3000);
+      expect(card.tags).toEqual([]);
+      expect(card.topics).toEqual(["Current"]);
+    }
+    await pool.query("DELETE FROM memory_labels WHERE name IN ('Current','Gone')");
+  });
+
+  it("keeps concurrent MCP auto-placement and capture publication in separate slots", async () => {
+    await pool.query("TRUNCATE cards CASCADE");
+    const { position, ...draft } = input(crypto.randomUUID());
+    await saveCapture({ id: crypto.randomUUID(), body: "From the board", position });
+    const capture = (await claimCapture())!;
+    await Promise.all([
+      publishCapture(capture),
+      insertAutoPlacedCard(draft, (cards) => placeMemory(cards, draft, position)),
+    ]);
+    const cards = await listCards();
+    expect(cards).toHaveLength(2);
+    expect(cards[0].position).not.toEqual(cards[1].position);
+  });
+
+  it("preserves concurrent partial label edits and rejects an over-limit combination", async () => {
+    const { id } = await insertCard(input(crypto.randomUUID()));
+    await Promise.all([patchCard(id, { tags: ["Project"] }), patchCard(id, { topics: ["AI"] })]);
+    const overflow = Array.from({ length: MAX_LABELS }, (_, i) => "Topic " + i);
+    await expect(patchCard(id, { topics: overflow })).rejects.toThrow("Too many labels");
+    expect((await listCards()).find((card) => card.id === id)).toMatchObject({
+      tags: ["Project"],
+      topics: ["AI"],
+    });
   });
 
   it("canonicalizes managed labels and cascades rename, retype, and deletion to archived cards", async () => {

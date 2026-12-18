@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { useSvelteFlow, type Viewport } from "@xyflow/svelte";
+  import { useSvelteFlow } from "@xyflow/svelte";
   import { onMount } from "svelte";
 
   interface Props {
@@ -7,19 +7,8 @@
   }
 
   let { stored }: Props = $props();
-  const { fitView, getZoom, setCenter, setViewport } = useSvelteFlow();
-
-  export function center(x: number, y: number): void {
-    void setCenter(x, y, { zoom: getZoom() });
-  }
-
-  export async function fit(): Promise<void> {
-    await fitView({ padding: 0.2, maxZoom: 1 });
-  }
-
-  export async function restore(viewport: Viewport): Promise<void> {
-    await setViewport(viewport);
-  }
+  const { setCenter, fitView: fit, setViewport: restore } = useSvelteFlow();
+  export { fit, restore };
 
   // Restore only an explicitly saved viewport; never reframe the board on reload.
   onMount(() => {

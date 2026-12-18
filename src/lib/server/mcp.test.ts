@@ -1,11 +1,6 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { Card, CardChanges, CardInput } from "#lib/card.js";
-import type {
-  EnrichmentAttemptFailed,
-  EnrichmentAttemptStarted,
-  EnrichmentAttemptSucceeded,
-} from "#lib/enrichment-analytics.js";
 import type { LabelInput, ManagedLabel } from "#lib/labels.js";
 
 vi.mock("$app/env/private", () => ({
@@ -22,8 +17,18 @@ vi.mock("$app/env/private", () => ({
   TYPESAFE_API_KEY: "test",
 }));
 
-import { EnrichmentExecutionError } from "./enrichment";
-import { createMemoriesMcpHandler, type EnrichMemoryProvider } from "./mcp";
+vi.mock("./enrichment", async (original) => ({
+  ...(await original<typeof import("./enrichment")>()),
+  enrichMemory: vi.fn(),
+}));
+vi.mock("./database", async (original) => ({
+  ...(await original<typeof import("./database")>()),
+  recordEnrichmentAttemptStarted: async () => {},
+  recordEnrichmentAttemptSucceeded: async () => {},
+  recordEnrichmentAttemptFailed: async () => {},
+}));
+import { enrichMemory, EnrichmentExecutionError } from "./enrichment";
+import { createMemoriesMcpHandler } from "./mcp";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth";
 
 const APP_ORIGIN = "https://memories.example.test";
@@ -95,16 +100,6 @@ describe("Pile of Memories MCP server", () => {
     typeof vi.fn<(id: string, changes: CardChanges) => Promise<Card | null>>
   >;
   let createLabel: ReturnType<typeof vi.fn<(label: LabelInput) => Promise<ManagedLabel>>>;
-  let enrichMemory: ReturnType<typeof vi.fn<EnrichMemoryProvider>>;
-  let recordEnrichmentAttemptStarted: ReturnType<
-    typeof vi.fn<(attempt: EnrichmentAttemptStarted) => Promise<void>>
-  >;
-  let recordEnrichmentAttemptSucceeded: ReturnType<
-    typeof vi.fn<(attempt: EnrichmentAttemptSucceeded) => Promise<void>>
-  >;
-  let recordEnrichmentAttemptFailed: ReturnType<
-    typeof vi.fn<(attempt: EnrichmentAttemptFailed) => Promise<void>>
-  >;
   let handler: ReturnType<typeof createMemoriesMcpHandler>;
 
   beforeEach(() => {
@@ -189,9 +184,11 @@ describe("Pile of Memories MCP server", () => {
       return created;
     });
 
-    enrichMemory = vi.fn<EnrichMemoryProvider>(async (input) => ({
+    vi.mocked(enrichMemory).mockImplementation(async (input) => ({
       output: {
-        title: input.title ?? "Enriched homelab note",
+        title:
+          input.title ??
+          (input.sourceContext?.map(({ title }) => title).join(" + ") || "No linked memories"),
         kind: input.kind ?? "note",
         tags: ["Project"],
         topics: ["hosting"],
@@ -199,9 +196,6 @@ describe("Pile of Memories MCP server", () => {
       latencyMs: 120,
       usage: { promptTokens: 50, completionTokens: 10, totalTokens: 60, providerCost: null },
     }));
-    recordEnrichmentAttemptStarted = vi.fn(async () => undefined);
-    recordEnrichmentAttemptSucceeded = vi.fn(async () => undefined);
-    recordEnrichmentAttemptFailed = vi.fn(async () => undefined);
 
     let nextId = 0;
     const ids = [CARD_NEW_ID, CARD_NEW_ID_2];
@@ -212,10 +206,6 @@ describe("Pile of Memories MCP server", () => {
       insertCard,
       updateCard,
       createLabel,
-      enrichMemory,
-      recordEnrichmentAttemptStarted,
-      recordEnrichmentAttemptSucceeded,
-      recordEnrichmentAttemptFailed,
       generateId: () => ids[nextId++] ?? CARD_NEW_ID,
       appOrigin: APP_ORIGIN,
     });
@@ -403,7 +393,7 @@ describe("Pile of Memories MCP server", () => {
     const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
 
     // Two-step preview: read-only scope, detects both absolute board URLs and root-relative links,
-    // ignores external origins, records analytics, and writes nothing.
+    // ignores external origins and writes nothing.
     const previewBody =
       `Follow-up to [Homelab Pocket ID](${APP_ORIGIN}/?memory=${CARD_1_ID}), ` +
       `[Archived](/?memory=${CARD_2_ID}), and ` +
@@ -421,7 +411,7 @@ describe("Pile of Memories MCP server", () => {
     );
     const preview = parseToolJson(previewRes.parsed);
     expect(preview).toEqual({
-      title: "Enriched homelab note",
+      title: "Homelab Pocket ID + Old archived sketch",
       kind: "note",
       tags: ["Project"],
       topics: ["hosting"],
@@ -430,35 +420,7 @@ describe("Pile of Memories MCP server", () => {
         { name: "hosting", kind: "topic", description: "Self-hosting", usageCount: 1 },
       ],
     });
-    expect(insertCard).not.toHaveBeenCalled();
-    expect(enrichMemory).toHaveBeenCalledWith(
-      expect.objectContaining({
-        description: previewBody,
-        sourceContext: [
-          {
-            title: "Homelab Pocket ID",
-            body: "Passkey OIDC provider at https://auth.example.test",
-            tags: ["Project"],
-            topics: ["hosting"],
-          },
-          {
-            title: "Old archived sketch",
-            body: "Archived draft",
-            tags: ["Project"],
-            topics: ["ai"],
-          },
-        ],
-      }),
-      labels,
-    );
-    expect(recordEnrichmentAttemptStarted).toHaveBeenCalledTimes(1);
-    expect(recordEnrichmentAttemptSucceeded).toHaveBeenCalledTimes(1);
-    expect(recordEnrichmentAttemptSucceeded).toHaveBeenCalledWith(
-      expect.objectContaining({
-        latencyMs: 120,
-        usage: { promptTokens: 50, completionTokens: 10, totalTokens: 60, providerCost: null },
-      }),
-    );
+    expect(cards).toHaveLength(2);
 
     // One-step autoEnrich: detects absolute board URLs (or explicit sourceIds) and honors overrides.
     const createdRes = await rpcCall(
@@ -479,26 +441,11 @@ describe("Pile of Memories MCP server", () => {
     const createdPayload = parseToolJson(createdRes.parsed);
     expect(createdPayload.enriched).toBe(true);
     const created = createdPayload.memory as Card & { url: string };
-    expect(created.title).toBe("Enriched homelab note");
+    expect(created.title).toBe("Homelab Pocket ID");
     expect(created.kind).toBe("idea");
     expect(created.tags).toEqual(["Project"]);
     expect(created.topics).toEqual(["hosting"]);
     expect(created.url).toBe(`${APP_ORIGIN}/?memory=${CARD_NEW_ID}`);
-    expect(enrichMemory).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        sourceContext: [
-          {
-            title: "Homelab Pocket ID",
-            body: "Passkey OIDC provider at https://auth.example.test",
-            tags: ["Project"],
-            topics: ["hosting"],
-          },
-        ],
-      }),
-      labels,
-    );
-    expect(recordEnrichmentAttemptStarted).toHaveBeenCalledTimes(2);
-    expect(recordEnrichmentAttemptSucceeded).toHaveBeenCalledTimes(2);
 
     // Omitting title without autoEnrich fails cleanly with guidance.
     const missingTitle = await rpcCall(
@@ -518,8 +465,8 @@ describe("Pile of Memories MCP server", () => {
     expect(missingTitleResult.isError).toBe(true);
     expect(missingTitleResult.content[0]?.text).toContain("autoEnrich");
 
-    // Provider outage records a failed attempt and returns an actionable error without saving.
-    enrichMemory.mockRejectedValueOnce(
+    // Provider outage returns an actionable error without saving.
+    vi.mocked(enrichMemory).mockRejectedValueOnce(
       new EnrichmentExecutionError("provider_timeout", 60_000, {
         promptTokens: null,
         completionTokens: null,
@@ -543,15 +490,34 @@ describe("Pile of Memories MCP server", () => {
     ).result;
     expect(failedResult.isError).toBe(true);
     expect(failedResult.content[0]?.text).toContain("AI enrichment is unavailable");
-    expect(insertCard).toHaveBeenCalledTimes(1);
-    expect(recordEnrichmentAttemptStarted).toHaveBeenCalledTimes(3);
-    expect(recordEnrichmentAttemptFailed).toHaveBeenCalledTimes(1);
-    expect(recordEnrichmentAttemptFailed).toHaveBeenCalledWith(
-      expect.objectContaining({
-        errorCode: "provider_timeout",
-        latencyMs: 60_000,
-      }),
+    expect(cards.map(({ id }) => id)).toEqual([CARD_1_ID, CARD_2_ID, CARD_NEW_ID]);
+  });
+
+  it("reserves space above existing cards for MCP titles longer than the capture limit", async () => {
+    cards[0].position = { x: 0, y: 800 };
+    const result = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: { name: "create_memory", arguments: { title: "WWWWWW ".repeat(100) } },
+      },
+      makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]),
     );
+    const created = parseToolJson(result.parsed).memory as Card;
+    expect(Math.abs(created.position.x)).toBeGreaterThanOrEqual(344);
+  });
+
+  it("honors explicit create_memory coordinates without auto-placement", async () => {
+    const position = { x: 1, y: 2 };
+    const result = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: { name: "create_memory", arguments: { title: "Manual", position } },
+      },
+      makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]),
+    );
+    expect(parseToolJson(result.parsed).memory).toMatchObject({ position });
   });
 
   it("auto-places newly created memories without overlapping existing cards and merges tags/topics on partial update", async () => {
@@ -575,8 +541,9 @@ describe("Pile of Memories MCP server", () => {
     );
     const created = parseToolJson(createdRes.parsed).memory as Card;
     expect(created.id).toBe(CARD_NEW_ID);
-    // Placed near the matching card without colliding at (0, 0).
-    expect(created.position).not.toEqual({ x: 0, y: 0 });
+    // Near the matching active card but outside its 320px width.
+    expect(Math.abs(created.position.x)).toBeGreaterThanOrEqual(320);
+    expect(Math.hypot(created.position.x, created.position.y)).toBeLessThan(600);
 
     // Partial label update (only topics provided) keeps existing tags so cardChangesSchema passes.
     const updatedRes = await rpcCall(
@@ -594,11 +561,6 @@ describe("Pile of Memories MCP server", () => {
     expect(updated.tags).toEqual(["Project"]);
     expect(updated.topics).toEqual(["ai"]);
     expect(updated.archived).toBe(true);
-    expect(updateCard).toHaveBeenCalledWith(CARD_1_ID, {
-      tags: ["Project"],
-      topics: ["ai"],
-      archived: true,
-    });
   });
 
   it("serializes concurrent auto-placed create_memory calls and concurrent partial label updates", async () => {

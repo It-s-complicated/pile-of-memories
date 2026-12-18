@@ -8,7 +8,6 @@ import {
   type ScopeChallengeHandler,
   type ServerContext,
 } from "@modelcontextprotocol/server";
-import { Lexer, marked, type TokensList } from "marked";
 import * as z from "zod";
 import {
   cardChangesSchema,
@@ -24,23 +23,16 @@ import {
 } from "#lib/card.js";
 import {
   enrichmentInputSchema,
+  memorySourceIds,
   type EnrichmentInput,
   type EnrichmentOutput,
 } from "#lib/enrichment.js";
-import type {
-  EnrichmentAttemptFailed,
-  EnrichmentAttemptStarted,
-  EnrichmentAttemptSucceeded,
-  EnrichmentUsage,
-} from "#lib/enrichment-analytics.js";
-import { findClusterPosition } from "#lib/cluster-layout.js";
 import {
   labelInputSchema,
   labelKindSchema,
   MAX_LABEL_DESCRIPTION_LENGTH,
   MAX_LABEL_LENGTH,
   MAX_LABELS,
-  type LabelDefinition,
   type LabelInput,
   type LabelKind,
   type ManagedLabel,
@@ -54,36 +46,15 @@ import {
   listCards as listCardsFromDatabase,
   listLabels as listLabelsFromDatabase,
   patchCard as patchCardInDatabase,
-  recordEnrichmentAttemptFailed as recordEnrichmentAttemptFailedInDatabase,
-  recordEnrichmentAttemptStarted as recordEnrichmentAttemptStartedInDatabase,
-  recordEnrichmentAttemptSucceeded as recordEnrichmentAttemptSucceededInDatabase,
   updateCard as updateCardInDatabase,
   type PartialCardChanges,
 } from "./database.js";
-import { withDeadline } from "./deadline.js";
-import {
-  buildAttemptStarted,
-  buildAttemptSucceeded,
-  hasAnalyticsFingerprintKey,
-  reportAnalyticsFailure,
-} from "./enrichment-analytics.js";
-import {
-  enrichMemory as enrichMemoryWithProvider,
-  EnrichmentExecutionError,
-  type EnrichmentExecution,
-} from "./enrichment.js";
+import { runEnrichment } from "./enrichment-attempt.js";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth.js";
+import { placeMemory } from "./placement.js";
 
 const DEFAULT_NEARBY_LIMIT = 5;
 const MAX_ENRICHMENT_SOURCES = 8;
-const ENRICHMENT_DEADLINE_MS = 60_000;
-const RELATIVE_URL_BASE = "https://memory.invalid";
-const EMPTY_ENRICHMENT_USAGE: EnrichmentUsage = {
-  promptTokens: null,
-  completionTokens: null,
-  totalTokens: null,
-  providerCost: null,
-};
 const databaseErrorSchema = z.object({ code: z.string() }).loose();
 
 const rawLabelSchema = z.string().min(1).max(MAX_LABEL_LENGTH);
@@ -334,36 +305,6 @@ function toMemoryReference(card: Card, origin: string): MemoryReference {
   };
 }
 
-/**
- * Extracts internal `?memory=<uuid>` references from markdown links in `body`,
- * matching relative board links (e.g. `?memory=<id>`, `/?memory=<id>`) as well
- * as full URLs on the board's own origin.
- */
-function extractLinkedMemoryIds(body: string, origin: string): string[] {
-  if (!body.includes("memory=")) return [];
-  const tokens = Lexer.lex(body, { gfm: true, breaks: true }) as TokensList;
-  const ids: string[] = [];
-  const seen = new Set<string>();
-
-  void marked.walkTokens(tokens, (token) => {
-    if (token.type !== "link" || typeof token.href !== "string") return;
-    let parsed: URL;
-    try {
-      parsed = new URL(token.href, RELATIVE_URL_BASE);
-    } catch {
-      return;
-    }
-    if (parsed.origin !== RELATIVE_URL_BASE && parsed.origin !== origin) return;
-    const rawId = parsed.searchParams.get("memory");
-    const result = cardIdSchema.safeParse(rawId);
-    if (!result.success || seen.has(result.data)) return;
-    seen.add(result.data);
-    ids.push(result.data);
-  });
-
-  return ids;
-}
-
 function buildLinkGraph(cards: Card[], origin: string) {
   const byId = new Map(cards.map((card) => [card.id, card]));
   const outgoing = new Map<string, MemoryReference[]>();
@@ -371,7 +312,7 @@ function buildLinkGraph(cards: Card[], origin: string) {
 
   for (const card of cards) {
     const refs: MemoryReference[] = [];
-    for (const targetId of extractLinkedMemoryIds(card.body, origin)) {
+    for (const targetId of memorySourceIds(card.body, origin)) {
       if (targetId === card.id) continue;
       const target = byId.get(targetId);
       if (!target) continue;
@@ -453,17 +394,6 @@ function attachMemoryContext(
   };
 }
 
-function computeNextPosition(existingCards: Card[], tags: string[], topics: string[]) {
-  const activeNodes = existingCards
-    .filter((card) => !card.archived)
-    .map((card) => ({
-      id: card.id,
-      position: card.position,
-      data: { tags: card.tags, topics: card.topics },
-    }));
-  return findClusterPosition(activeNodes, { tags, topics }, { x: 0, y: 0 });
-}
-
 function createMutex() {
   let tail: Promise<void> = Promise.resolve();
   return <T>(task: () => Promise<T>): Promise<T> => {
@@ -475,11 +405,6 @@ function createMutex() {
     return next;
   };
 }
-
-export type EnrichMemoryProvider = (
-  input: EnrichmentInput & { sourceContext?: Pick<Card, "title" | "body" | "tags" | "topics">[] },
-  vocabulary: LabelDefinition[],
-) => Promise<EnrichmentExecution>;
 
 export type MemoriesMcpDependencies = {
   findCard?: (id: string) => Promise<Card | null>;
@@ -493,10 +418,6 @@ export type MemoriesMcpDependencies = {
   updateCard?: (id: string, changes: CardChanges) => Promise<Card | null>;
   patchCard?: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel?: (label: LabelInput) => Promise<ManagedLabel>;
-  enrichMemory?: EnrichMemoryProvider;
-  recordEnrichmentAttemptStarted?: (attempt: EnrichmentAttemptStarted) => Promise<void>;
-  recordEnrichmentAttemptSucceeded?: (attempt: EnrichmentAttemptSucceeded) => Promise<void>;
-  recordEnrichmentAttemptFailed?: (attempt: EnrichmentAttemptFailed) => Promise<void>;
   generateId?: () => string;
   appOrigin?: string;
 };
@@ -512,10 +433,6 @@ type ResolvedMemoriesMcpDependencies = {
   ) => Promise<Card>;
   patchCard: (id: string, changes: PartialCardChanges) => Promise<Card | null>;
   createLabel: (label: LabelInput) => Promise<ManagedLabel>;
-  enrichMemory: EnrichMemoryProvider;
-  recordEnrichmentAttemptStarted: (attempt: EnrichmentAttemptStarted) => Promise<void>;
-  recordEnrichmentAttemptSucceeded: (attempt: EnrichmentAttemptSucceeded) => Promise<void>;
-  recordEnrichmentAttemptFailed: (attempt: EnrichmentAttemptFailed) => Promise<void>;
   generateId: () => string;
   resolveOrigin: () => string;
 };
@@ -531,13 +448,6 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
   const insertCard = deps.insertCard ?? insertCardInDatabase;
   const updateCard = deps.updateCard ?? updateCardInDatabase;
   const createLabel = deps.createLabel ?? createLabelInDatabase;
-  const enrichMemory = deps.enrichMemory ?? enrichMemoryWithProvider;
-  const recordEnrichmentAttemptStarted =
-    deps.recordEnrichmentAttemptStarted ?? recordEnrichmentAttemptStartedInDatabase;
-  const recordEnrichmentAttemptSucceeded =
-    deps.recordEnrichmentAttemptSucceeded ?? recordEnrichmentAttemptSucceededInDatabase;
-  const recordEnrichmentAttemptFailed =
-    deps.recordEnrichmentAttemptFailed ?? recordEnrichmentAttemptFailedInDatabase;
   const generateId = deps.generateId ?? randomUUID;
 
   const placementLock = createMutex();
@@ -598,10 +508,6 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
     insertAutoPlacedCard,
     patchCard,
     createLabel,
-    enrichMemory,
-    recordEnrichmentAttemptStarted,
-    recordEnrichmentAttemptSucceeded,
-    recordEnrichmentAttemptFailed,
     generateId,
     resolveOrigin: () => deps.appOrigin ?? defaultAppOrigin(),
   };
@@ -625,20 +531,13 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     insertAutoPlacedCard,
     patchCard,
     createLabel,
-    enrichMemory,
-    recordEnrichmentAttemptStarted,
-    recordEnrichmentAttemptSucceeded,
-    recordEnrichmentAttemptFailed,
     generateId,
     resolveOrigin,
   } = deps;
 
-  async function runServerEnrichment(raw: {
-    description: string;
-    title?: string;
-    kind?: CardKind;
-    sourceIds?: string[];
-  }): Promise<
+  async function runServerEnrichment(
+    raw: EnrichmentInput,
+  ): Promise<
     | { ok: true; output: EnrichmentOutput; vocabulary: ManagedLabel[] }
     | { ok: false; message: string }
   > {
@@ -651,69 +550,16 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
     }
 
     const vocabulary = await listLabels();
-    const attemptId = randomUUID();
-    const started = buildAttemptStarted(attemptId, parsed.data, vocabulary);
-    void recordEnrichmentAttemptStarted(started).catch(() =>
-      reportAnalyticsFailure("record_attempt_started"),
-    );
-
-    let execution: EnrichmentExecution;
     try {
-      const sourceIds =
-        parsed.data.sourceIds ??
-        extractLinkedMemoryIds(parsed.data.description, resolveOrigin()).slice(
-          0,
-          MAX_ENRICHMENT_SOURCES,
-        );
-      const sources = sourceIds.length ? await listCards() : [];
-      const sourceContext = sources
-        .filter((card) => sourceIds.includes(card.id))
-        .map(({ title, body, tags, topics }) => ({
-          title,
-          body: body.slice(0, 2_000),
-          tags,
-          topics,
-        }));
-
-      execution = await withDeadline(
-        enrichMemory({ ...parsed.data, sourceContext }, vocabulary),
-        ENRICHMENT_DEADLINE_MS,
-        () =>
-          new EnrichmentExecutionError(
-            "provider_timeout",
-            ENRICHMENT_DEADLINE_MS,
-            EMPTY_ENRICHMENT_USAGE,
-          ),
-      );
-    } catch (caught) {
-      const failure =
-        caught instanceof EnrichmentExecutionError
-          ? caught
-          : new EnrichmentExecutionError("unknown", 0, EMPTY_ENRICHMENT_USAGE);
-      void recordEnrichmentAttemptFailed({
-        ...started,
-        errorCode: failure.errorCode,
-        latencyMs: failure.latencyMs,
-        usage: failure.usage,
-      }).catch(() => reportAnalyticsFailure("record_attempt_failed"));
+      const output = await runEnrichment(parsed.data, vocabulary, listCards, resolveOrigin());
+      return { ok: true, output, vocabulary };
+    } catch {
       return {
         ok: false,
         message:
           "AI enrichment is unavailable right now. Retry or pass title, kind, tags, and topics directly to create_memory.",
       };
     }
-
-    try {
-      const succeeded = buildAttemptSucceeded(started, vocabulary, execution.output, execution);
-      if (!hasAnalyticsFingerprintKey()) reportAnalyticsFailure("fingerprint_key_missing");
-      void recordEnrichmentAttemptSucceeded(succeeded).catch(() =>
-        reportAnalyticsFailure("record_attempt_succeeded"),
-      );
-    } catch {
-      reportAnalyticsFailure("build_attempt_succeeded");
-    }
-
-    return { ok: true, output: execution.output, vocabulary };
   }
 
   const server = new McpServer(
@@ -974,13 +820,9 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         if (args.position !== undefined) {
           created = await insertCard(parsed.data);
         } else {
-          const { position: _placeholder, ...cardWithoutPosition } = parsed.data;
+          const { position, ...cardWithoutPosition } = parsed.data;
           created = await insertAutoPlacedCard(cardWithoutPosition, (existingCards) =>
-            computeNextPosition(
-              existingCards,
-              cardWithoutPosition.tags,
-              cardWithoutPosition.topics,
-            ),
+            placeMemory(existingCards, cardWithoutPosition, position),
           );
         }
         return jsonTextResult({

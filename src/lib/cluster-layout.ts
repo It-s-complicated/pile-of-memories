@@ -49,6 +49,7 @@ export function findClusterPosition(
   nodes: ClusterNode[],
   data: ClusterNode["data"],
   fallback: { x: number; y: number },
+  incomingSize = DEFAULT_CARD_SIZE,
 ): { x: number; y: number } {
   if (!nodes.length) return fallback;
   const incomingLabels = labels(data);
@@ -66,22 +67,22 @@ export function findClusterPosition(
       const other = size(node);
       const clearance = CARD_GAP;
       return (
-        position.x + DEFAULT_CARD_SIZE.width + clearance <= node.position.x ||
+        position.x + incomingSize.width + clearance <= node.position.x ||
         node.position.x + other.width + clearance <= position.x ||
-        position.y + DEFAULT_CARD_SIZE.height + clearance <= node.position.y ||
+        position.y + incomingSize.height + clearance <= node.position.y ||
         node.position.y + other.height + clearance <= position.y
       );
     });
   if (!match.similarity && free(fallback)) return fallback;
   // Search outward without moving existing cards or accepting overlapping slots.
   for (let ring = 0; ; ring += 1) {
-    const dx = gap + ring * (DEFAULT_CARD_SIZE.width + gap);
-    const dy = gap + ring * (DEFAULT_CARD_SIZE.height + gap);
+    const dx = gap + ring * (incomingSize.width + gap);
+    const dy = gap + ring * (incomingSize.height + gap);
     const candidates = [
       { x: anchor.x + anchor.width + dx, y: anchor.y },
-      { x: anchor.x - DEFAULT_CARD_SIZE.width - dx, y: anchor.y },
+      { x: anchor.x - incomingSize.width - dx, y: anchor.y },
       { x: anchor.x, y: anchor.y + anchor.height + dy },
-      { x: anchor.x, y: anchor.y - DEFAULT_CARD_SIZE.height - dy },
+      { x: anchor.x, y: anchor.y - incomingSize.height - dy },
     ];
     const position = candidates.find(free);
     if (position) return position;

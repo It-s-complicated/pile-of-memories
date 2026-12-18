@@ -1,4 +1,4 @@
-import { OPENCODE_API_KEY } from "$app/env/private";
+import { OPENCODE_API_KEY, TYPESAFE_API_KEY } from "$app/env/private";
 import { chat, type ChatMiddleware, type TokenUsage, generateMessageId } from "@tanstack/ai";
 import { openaiCompatible } from "@tanstack/ai-openai/compatible";
 import { z, ZodError } from "zod";
@@ -117,6 +117,12 @@ export async function enrichMemory(
   input: EnrichmentInput & { sourceContext?: Pick<Card, "title" | "body" | "tags" | "topics">[] },
   vocabulary: LabelDefinition[],
 ): Promise<EnrichmentExecution> {
+  if (
+    (!input.title && !OPENCODE_API_KEY) ||
+    (!TYPESAFE_API_KEY && (!input.kind || vocabulary.length))
+  ) {
+    throw new EnrichmentExecutionError("configuration_missing", 0, reportedUsageSchema.parse({}));
+  }
   const startedAt = Date.now();
   let usage: TokenUsage | undefined;
   let middlewareDurationMs: number | undefined;
@@ -147,20 +153,18 @@ export async function enrichMemory(
 
   try {
     const threadId = generateMessageId();
-    const opencode = openaiCompatible({
-      name: "opencode-zen",
-      defaultHeaders: { "x-opencode-session": threadId },
-      baseURL: "https://opencode.ai/inference/openai/v1",
-      apiKey: OPENCODE_API_KEY,
-      models: [TITLE_MODEL],
-      api: "responses",
-    });
-
     const [result, labels] = await Promise.all([
       input.title
         ? Promise.resolve({ text: input.title })
         : chat({
-            adapter: opencode(TITLE_MODEL),
+            adapter: openaiCompatible({
+              name: "opencode-zen",
+              defaultHeaders: { "x-opencode-session": threadId },
+              baseURL: "https://opencode.ai/inference/openai/v1",
+              apiKey: OPENCODE_API_KEY!,
+              models: [TITLE_MODEL],
+              api: "responses",
+            })(TITLE_MODEL),
             threadId,
             stream: false,
             abortController,
@@ -174,7 +178,7 @@ export async function enrichMemory(
 
     const output = enrichmentOutputSchema.parse({
       // A title that runs long is cut rather than discarding the kind and labels with it.
-      title: result.text.trim().slice(0, 80),
+      title: result.text.trim().slice(0, 80).toWellFormed(),
       tags: labels.tags,
       topics: labels.topics,
       kind: input.kind ?? labels.kind,

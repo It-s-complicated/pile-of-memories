@@ -11,11 +11,9 @@ import {
   type CardPositionUpdate,
 } from "../card";
 import {
-  compareTagFingerprints,
   type EnrichmentAttemptFailed,
   type EnrichmentAttemptStarted,
   type EnrichmentAttemptSucceeded,
-  type EnrichmentReviewJob,
 } from "../enrichment-analytics";
 import { parseMarkdown } from "../markdown";
 import type {
@@ -34,7 +32,7 @@ type Queryable = {
 
 let pool: Pool | undefined;
 
-function getPool(): Pool {
+export function getPool(): Pool {
   if (!DATABASE_CONNECTION_STRING) {
     throw new Error("DATABASE_CONNECTION_STRING is not set");
   }
@@ -132,14 +130,18 @@ export async function listLabels(db: Queryable = getPool()): Promise<ManagedLabe
   return managedLabelSchema.array().parse(rows);
 }
 
-export async function getBoardSnapshot(): Promise<{
-  memories: Card[];
-  vocabulary: ManagedLabel[];
-}> {
+export async function getBoardSnapshot() {
   return withTransaction(
     async (client) => ({
       memories: await listCards(client),
       vocabulary: await listLabels(client),
+      pendingMemories: (
+        await client.query(
+          `SELECT id, pending->>'body' AS body, captured_at AS "createdAt",
+          pending->>'title' AS title, pending->>'kind' AS kind, pending->'sourceIds' AS "sourceIds"
+         FROM memory_captures WHERE pending IS NOT NULL ORDER BY captured_at, id`,
+        )
+      ).rows,
     }),
     "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
   );
@@ -202,30 +204,32 @@ async function insertCardRow(db: Queryable, card: CardInput): Promise<Card> {
   return existing;
 }
 
+// All writers that can occupy or free canvas space take the same transaction lock.
+// Keep snapshot reads in a separate statement so they see the previous writer's commit.
+export function withPlacementLock<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withDeadlockRetry(() =>
+    withTransaction(async (client) => {
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('cards:auto_placement', 0))",
+      );
+      return work(client);
+    }),
+  );
+}
+
 export async function insertCard(card: CardInput): Promise<Card> {
-  const db = getPool();
-  return withDeadlockRetry(() => insertCardRow(db, card));
+  return withPlacementLock((client) => insertCardRow(client, card));
 }
 
 export async function insertAutoPlacedCard(
   card: Omit<CardInput, "position">,
   computePosition: (existingCards: Card[]) => CardInput["position"],
 ): Promise<Card> {
-  return withDeadlockRetry(() =>
-    withTransaction(async (client) => {
-      // Serialize auto-placement across concurrent callers so two inserts cannot
-      // observe the same board snapshot and choose identical coordinates.
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('cards:auto_placement', 0))",
-      );
-      const existingCards = await listCards(client);
-      const input = cardInputSchema.parse({
-        ...card,
-        position: computePosition(existingCards),
-      });
-      return insertCardRow(client, input);
-    }),
-  );
+  return withPlacementLock(async (client) => {
+    const existingCards = await listCards(client);
+    const input = cardInputSchema.parse({ ...card, position: computePosition(existingCards) });
+    return insertCardRow(client, input);
+  });
 }
 
 export class CardValidationError extends Error {
@@ -286,8 +290,7 @@ async function updateCardRow(
 }
 
 export async function updateCard(id: string, changes: CardChanges): Promise<Card | null> {
-  const db = getPool();
-  return withDeadlockRetry(() => updateCardRow(db, id, changes));
+  return withPlacementLock((client) => updateCardRow(client, id, changes));
 }
 
 export async function patchCard(id: string, changes: PartialCardChanges): Promise<Card | null> {
@@ -299,38 +302,62 @@ export async function patchCard(id: string, changes: PartialCardChanges): Promis
     return updateCard(id, parsed.data);
   }
 
-  return withDeadlockRetry(() =>
-    withTransaction(async (client) => {
-      const { rows } = await client.query<CardRow>("SELECT * FROM cards WHERE id = $1 FOR UPDATE", [
-        id,
-      ]);
-      const [existing] = rows;
-      if (!existing) return null;
+  return withPlacementLock(async (client) => {
+    const { rows } = await client.query<CardRow>("SELECT * FROM cards WHERE id = $1 FOR UPDATE", [
+      id,
+    ]);
+    const [existing] = rows;
+    if (!existing) return null;
 
-      const parsed = cardChangesSchema.safeParse({
-        ...changes,
-        tags: changes.tags ?? existing.tags,
-        topics: changes.topics ?? existing.topics,
-      });
-      if (!parsed.success) {
-        throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
-      }
+    const parsed = cardChangesSchema.safeParse({
+      ...changes,
+      tags: changes.tags ?? existing.tags,
+      topics: changes.topics ?? existing.topics,
+    });
+    if (!parsed.success) {
+      throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
+    }
 
-      return updateCardRow(client, id, parsed.data);
-    }),
-  );
+    return updateCardRow(client, id, parsed.data);
+  });
 }
 
 export async function removeCard(id: string): Promise<boolean> {
-  const result = await getPool().query("DELETE FROM cards WHERE id = $1", [id]);
-  return (result.rowCount ?? 0) > 0;
+  return withPlacementLock(async (client) => {
+    const result = await client.query("DELETE FROM cards WHERE id = $1", [id]);
+    if (!result.rowCount) return false;
+    await client.query(
+      "UPDATE memory_captures SET fingerprint = NULL WHERE id = $1 AND pending IS NULL",
+      [id],
+    );
+    return true;
+  });
 }
 
 class MissingCardInPositionBatch extends Error {}
 
-export async function updateCardPositions(positions: CardPositionUpdate[]): Promise<Card[] | null> {
+export async function updateCardPositions(
+  positions: CardPositionUpdate[],
+  expectedBoard?: CardPositionUpdate[],
+): Promise<Card[] | null> {
   try {
-    return await withTransaction(async (client) => {
+    return await withPlacementLock(async (client) => {
+      // A publication or another tab's move can commit after the preview's last
+      // snapshot. Check the complete active layout while holding the writer lock.
+      if (expectedBoard) {
+        const { rows } = await client.query<Pick<CardRow, "id" | "x" | "y">>(
+          "SELECT id, x, y FROM cards WHERE NOT archived",
+        );
+        const expected = new Map(expectedBoard.map(({ id, position }) => [id, position]));
+        if (
+          expected.size !== rows.length ||
+          rows.some(({ id, x, y }) => {
+            const point = expected.get(id);
+            return !point || point.x !== x || point.y !== y;
+          })
+        )
+          return null;
+      }
       const { rows } = await client.query<CardRow>(
         `UPDATE cards AS card
         SET x = position.x, y = position.y
@@ -427,8 +454,9 @@ export async function recordExplorationRunCompleted(run: CompletedExplorationRun
 
 export async function recordExplorationEvent(
   event: ExplorationEvent & { cardId?: string },
+  db: Queryable = getPool(),
 ): Promise<void> {
-  await getPool().query(
+  await db.query(
     `INSERT INTO analytics_ai_exploration_events
       (id, session_id, event, run_id, card_id, selected_card_count, selection_source, idea_index)
     SELECT $1, $2, $3, $4, $5, $6, $7, $8
@@ -524,83 +552,4 @@ export async function recordEnrichmentAttemptFailed(
   attempt: EnrichmentAttemptFailed,
 ): Promise<void> {
   await recordEnrichmentAttemptCompleted({ ...attempt, status: "failed" });
-}
-
-type AttemptFingerprintRow = {
-  id: string;
-  status: "started" | "succeeded" | "failed";
-  generated_title_fingerprint: string | null;
-  generated_tag_fingerprints: string[] | null;
-  generated_tag_count: number | null;
-};
-
-const REVIEW_ATTEMPT_RETRY_DELAYS_MS = [0, 25, 100, 250, 500] as const;
-
-async function findCompletedAttempt(
-  db: Queryable,
-  attemptId: string,
-): Promise<AttemptFingerprintRow | undefined> {
-  let attempt: AttemptFingerprintRow | undefined;
-
-  for (const delayMs of REVIEW_ATTEMPT_RETRY_DELAYS_MS) {
-    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    const { rows } = await db.query<AttemptFingerprintRow>(
-      `SELECT id, status, generated_title_fingerprint, generated_tag_fingerprints,
-        generated_tag_count
-      FROM analytics_ai_enrichment_attempts
-      WHERE id = $1`,
-      [attemptId],
-    );
-    [attempt] = rows;
-    if (attempt && attempt.status !== "started") return attempt;
-  }
-
-  return attempt;
-}
-
-export async function recordEnrichmentReview(job: EnrichmentReviewJob): Promise<void> {
-  const db = getPool();
-  const attempt = job.attemptId ? await findCompletedAttempt(db, job.attemptId) : undefined;
-
-  const comparesAiResult = job.resultSource !== "fallback";
-  const titleExactMatch =
-    comparesAiResult && attempt?.generated_title_fingerprint && job.finalTitleFingerprint
-      ? attempt.generated_title_fingerprint === job.finalTitleFingerprint
-      : null;
-  const tagMetrics =
-    comparesAiResult && attempt?.generated_tag_fingerprints && job.finalTagFingerprints
-      ? compareTagFingerprints(attempt.generated_tag_fingerprints, job.finalTagFingerprints)
-      : null;
-  const generatedTagCount = comparesAiResult ? (attempt?.generated_tag_count ?? null) : null;
-
-  await db.query(
-    `INSERT INTO analytics_ai_enrichment_reviews (
-      id, attempt_id, card_id, result_source, title_exact_match, generated_tag_count,
-      final_tag_count, retained_tag_count, removed_tag_count, added_tag_count,
-      review_duration_ms
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-    ON CONFLICT (card_id) DO UPDATE SET
-      attempt_id = EXCLUDED.attempt_id,
-      result_source = EXCLUDED.result_source,
-      title_exact_match = EXCLUDED.title_exact_match,
-      generated_tag_count = EXCLUDED.generated_tag_count,
-      final_tag_count = EXCLUDED.final_tag_count,
-      retained_tag_count = EXCLUDED.retained_tag_count,
-      removed_tag_count = EXCLUDED.removed_tag_count,
-      added_tag_count = EXCLUDED.added_tag_count,
-      review_duration_ms = EXCLUDED.review_duration_ms`,
-    [
-      job.id,
-      attempt?.id ?? null,
-      job.cardId,
-      job.resultSource,
-      titleExactMatch,
-      generatedTagCount,
-      job.finalTagCount,
-      tagMetrics?.retainedTagCount ?? null,
-      tagMetrics?.removedTagCount ?? null,
-      tagMetrics?.addedTagCount ?? null,
-      job.reviewDurationMs,
-    ],
-  );
 }

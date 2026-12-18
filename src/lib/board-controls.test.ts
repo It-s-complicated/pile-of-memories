@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { cards, labels } = vi.hoisted(() => {
+import type { Card, CaptureInput } from "./card";
+import { getNodesBounds, getViewportForBounds } from "@xyflow/svelte";
+
+const { cards, labels, local, capture, move } = vi.hoisted(() => {
   const query = () => ({
     current: [] as unknown[],
     ready: true,
@@ -8,14 +11,21 @@ const { cards, labels } = vi.hoisted(() => {
     error: undefined as { message: string } | undefined,
     reconnect: vi.fn<() => Promise<void>>(),
   });
-  return { cards: query(), labels: query() };
+  return {
+    cards: query(),
+    labels: query(),
+    local: { data: [] as Card[], isReady: true },
+    capture: vi.fn<(input: CaptureInput) => Promise<{ id: string }>>(),
+    move: vi.fn(),
+  };
 });
 
 vi.mock("./cards.remote", () => ({
   getLiveCards: () => cards,
   updateCard: { pending: 0 },
   deleteCard: { pending: 0 },
-  updateCardPositions: { pending: 0 },
+  captureMemory: capture,
+  updateCardPositions: move,
 }));
 vi.mock("./labels.remote", () => ({ getLiveLabels: () => labels }));
 vi.mock("./capture-navigation", () => ({ openCapture: vi.fn(), closeCapture: vi.fn() }));
@@ -24,28 +34,38 @@ vi.mock("./card-collection", () => ({
 }));
 vi.mock("$app/state", () => ({ page: { url: new URL("https://memories.example.com") } }));
 vi.mock("@tanstack/svelte-db", () => ({
-  useLiveQuery: () => ({ data: [], isReady: true }),
+  useLiveQuery: () => local,
 }));
 
 import { BoardState } from "./board-controls.svelte";
 
-it("preserves exploration context while reviewing an idea draft", () => {
+it("keeps the exploration session and forwards idea context with capture", async () => {
   const board = new BoardState("owner");
   board.explorationSeedId = "source-card";
   const draft = {
     title: "New possibility",
     body: "An idea inspired by the cards.",
     kind: "idea" as const,
+    sourceIds: ["source-card"],
+    exploration: { sessionId: "session", runId: "run", ideaIndex: 1, sourceCardCount: 1 },
   };
   board.captureIdea(draft);
   expect(board.explorationSeedId).toBe("source-card");
   expect(board.captureDraft).toEqual(draft);
+  await board.addMemory({ id: "idea", ...draft });
+  expect(capture).toHaveBeenCalledWith(expect.objectContaining({ ...draft, id: "idea" }));
   board.openCapture();
   expect(board.captureDraft).toBeUndefined();
 });
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.stubGlobal("navigator", { onLine: true });
+  vi.stubGlobal("localStorage", { setItem: vi.fn() });
+  local.data = [];
+  capture.mockReset().mockImplementation(async ({ id }) => ({ id }));
+  move.mockReset().mockResolvedValue([]);
+  labels.ready = true;
   vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
   for (const query of [cards, labels]) {
     query.current = [];
@@ -60,6 +80,179 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+function memory(id: string, x = 1200): Card {
+  return {
+    id,
+    title: "Test",
+    body: "Memory",
+    kind: "note",
+    tags: [],
+    topics: [],
+    links: [],
+    archived: false,
+    createdAt: "2026-01-01T12:00:00.000Z",
+    updatedAt: "2026-01-01T12:00:00.000Z",
+    position: { x, y: 800 },
+  };
+}
+
+function withViewport() {
+  const board = new BoardState("owner");
+  board.canvasWidth = 1000;
+  board.canvasHeight = 600;
+  const initial = { x: 100, y: 50, zoom: 0.5 };
+  board.viewport = { ...initial };
+  board.viewportController = {
+    async fit({ nodes, minZoom = 0.1, maxZoom = 1.5, padding = 0.1 }) {
+      const targets = board.nodes.filter((n) => !nodes || nodes.some((t) => t.id === n.id));
+      board.viewport = getViewportForBounds(
+        getNodesBounds(targets),
+        board.canvasWidth,
+        board.canvasHeight,
+        minZoom,
+        maxZoom,
+        padding,
+      );
+      return true;
+    },
+    async restore(viewport) {
+      board.viewport = { ...viewport };
+      return true;
+    },
+  };
+  return { board, initial };
+}
+
+// Svelte Flow writes measured dimensions through bind:nodes after rendering.
+function measure(board: BoardState) {
+  board.nodes = board.nodes.map((node) => ({ ...node, measured: { width: 320, height: 360 } }));
+}
+
+function expectVisible(board: BoardState, card: Card) {
+  const { x, y, zoom } = board.viewport;
+  expect(zoom).toBe(0.5);
+  expect(x + card.position.x * zoom).toBeGreaterThanOrEqual(0);
+  expect(y + card.position.y * zoom).toBeGreaterThanOrEqual(0);
+  expect(x + (card.position.x + 320) * zoom).toBeLessThanOrEqual(board.canvasWidth);
+  expect(y + (card.position.y + 360) * zoom).toBeLessThanOrEqual(board.canvasHeight);
+}
+
+it("saves raw Markdown and a viewport fallback, without labels, local placement or preview", async () => {
+  labels.ready = false;
+  const { board, initial } = withViewport();
+  const draft = { id: "capture", body: "    code  \n" };
+  capture.mockRejectedValueOnce(new Error("Database unavailable"));
+  await expect(board.addMemory(draft)).rejects.toThrow("Database unavailable");
+  expect(board.memorySaved).toBe(false);
+  await board.addMemory(draft);
+  expect(capture).toHaveBeenLastCalledWith({ ...draft, position: { x: 640, y: 390 } });
+  expect(board.nodes).toEqual([]);
+  expect(board.previewingLayout).toBe(false);
+  expect(board.viewport).toEqual(initial);
+  expect(board.memorySaved).toBe(true);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(board.memorySaved).toBe(false);
+});
+
+it("reveals the measured card once in its originating tab, after dialogs and gestures", async () => {
+  const { board, initial } = withViewport();
+  const other = withViewport();
+  const saved = memory("saved", 4000);
+  await board.addMemory({ id: saved.id, body: saved.body });
+  local.data = [saved];
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+  measure(other.board);
+  other.board.revealCapture();
+  expect(other.board.viewport).toEqual(initial);
+  measure(board);
+  const close = board.showCardDialog({ showModal() {}, close() {} } as HTMLDialogElement);
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+  close();
+  board.dragging = true;
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+  board.dragging = false;
+  board.moving = true;
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+  board.moving = false;
+  board.revealCapture();
+  expectVisible(board, saved);
+  board.viewport = { ...initial };
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+});
+
+it("reveals only the latest save, even when it publishes before acknowledgement", async () => {
+  const { board, initial } = withViewport();
+  await board.addMemory({ id: "older", body: "First" });
+  const ack = Promise.withResolvers<{ id: string }>();
+  capture.mockReturnValueOnce(ack.promise);
+  const latest = memory("newer", 4000);
+  const saving = board.addMemory({ id: latest.id, body: latest.body });
+  local.data = [latest];
+  measure(board);
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+  ack.resolve({ id: latest.id });
+  await saving;
+  board.openList();
+  local.data = [memory("older", 200), latest];
+  measure(board);
+  board.revealCapture();
+  expect(board.viewport).toEqual(initial);
+  board.closeList();
+  board.revealCapture();
+  expectVisible(board, latest);
+});
+
+it("invalidates overlapping previews and reveals the newly published card only after Cancel", async () => {
+  const kept = memory("kept");
+  local.data = [kept, memory("moved", 1600)];
+  const { board } = withViewport();
+  await board.addMemory({ id: "incoming", body: "Memory" });
+  await board.previewLayout();
+  const preview = { ...board.viewport };
+  const proposed = board.nodes[0].position;
+  const incoming = { ...memory("incoming"), position: proposed };
+  local.data = [kept, incoming];
+  expect(board.layoutStale).toBe(true);
+  expect(board.nodes.map(({ position }) => position)).toEqual([kept.position, proposed]);
+  await board.applyLayout();
+  expect(board.previewingLayout).toBe(true);
+  measure(board);
+  board.revealCapture();
+  expect(board.viewport).toEqual(preview);
+  await board.cancelLayout();
+  expect(board.nodes.map(({ id }) => id)).toEqual(["kept", "incoming"]);
+  measure(board);
+  board.revealCapture();
+  expectVisible(board, incoming);
+});
+
+it.each(["apply", "failure"])("guards manual layout %s with the reviewed board", async (action) => {
+  const kept = memory("kept");
+  local.data = [kept];
+  const { board, initial } = withViewport();
+  await board.previewLayout();
+  const position = board.nodes[0].position;
+  if (action === "failure") move.mockRejectedValueOnce(new Error("Layout save failed"));
+  else
+    move.mockImplementationOnce(async ({ positions }) => {
+      local.data = [{ ...kept, position: positions[0].position }];
+      return local.data;
+    });
+  await board.applyLayout();
+  expect(board.previewingLayout).toBe(false);
+  if (action === "apply") expect(board.nodes[0].position).toEqual(position);
+  else {
+    expect(board.nodes[0].position).toEqual(kept.position);
+    expect(board.viewport).toEqual(initial);
+  }
 });
 
 it("backs off after stream handshakes followed by database errors, even with stale ready data", async () => {

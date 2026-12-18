@@ -42,7 +42,8 @@ Provision the remaining variables at **runtime only**, not build-time:
   send unencrypted connections over the public internet)
 - `APPROVED_OIDC_SUB`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (`OIDC_ISSUER` defaults to
   `https://auth.homelab.einzelmensch.de` in `compose.coolify.yaml`)
-- `OPENCODE_API_KEY`, `TYPESAFE_API_KEY`
+- `OPENCODE_API_KEY`, `TYPESAFE_API_KEY` for AI features. Missing credentials disable the
+  corresponding provider; saved captures still publish with fallback metadata.
 
 Behind Coolify's trusted proxy, `compose.coolify.yaml` sets `PROTOCOL_HEADER=x-forwarded-proto`.
 The proxy must preserve the public `Host` header (or also set `HOST_HEADER=x-forwarded-host` if it
@@ -97,6 +98,29 @@ Run one migration job at a time; the runner reapplies the idempotent SQL files i
 has no migration lock or version ledger. Abort deployment if migrations fail. For future
 incompatible schema changes, use a maintenance window or expand/contract migrations.
 
+### Capture worker
+
+Keep at least one Node replica running. No extra service, scheduler or HTTP keep-alive is needed.
+Each process handles one capture at a time. A rolling restart can interrupt a provider call;
+a new worker can reclaim it after 90 seconds. Back up the entire database, including
+`memory_captures`. Do not point a development worker at the deployed database.
+
+Check logs for failed enrichment, worker database failures or captures older than five minutes.
+For an overdue queue, check migrations, database permissions/connectivity and running replicas.
+Inspect only counts and timestamps, not private Markdown. Do not truncate the queue or reset live
+attempts. Provider failures fall back after at most three calls. A data or constraint error logs
+“Memory capture needs database repair” and clears `next_attempt_at`. These captures remain in
+exports and are counted separately from the backlog. Back up the database, investigate the reported
+error and fix the conflicting data before setting that pending row's `next_attempt_at` to `now()`.
+
+```sql
+SELECT count(next_attempt_at) AS pending,
+       min(captured_at) FILTER (WHERE next_attempt_at IS NOT NULL) AS oldest,
+       min(next_attempt_at) AS next_due,
+       count(*) FILTER (WHERE next_attempt_at IS NULL) AS needs_repair
+FROM memory_captures WHERE pending IS NOT NULL;
+```
+
 ## Local development against the Coolify database
 
 For an intentionally shared board, local development can reach the Coolify PostgreSQL container
@@ -134,7 +158,8 @@ Use a disposable database (or `vp run db:mock`) for integration tests and schema
   (including in a fresh browser profile so browser cache cannot mask database issues).
 - Open two tabs: edits in one must update the other without reload, including after staying open
   beyond 60 seconds.
-- Restart or redeploy the app: live updates should recover automatically.
+- Restart or redeploy the app: live updates should recover automatically and an accepted capture
+  should publish once even with its originating tab closed.
 - Verify AI title/label enrichment and exploration separately.
 
 References: [Coolify Dockerfile deployments](https://coolify.io/docs/applications/builds/dockerfile),

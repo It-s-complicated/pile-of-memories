@@ -1,6 +1,13 @@
 import { defineEnvVars } from "@sveltejs/kit/env";
 import * as z from "zod";
 
+// An unconfigured provider must not prevent the board or capture worker from starting.
+const providerKey = z
+  .string()
+  .trim()
+  .optional()
+  .transform((key) => key || undefined);
+
 export const variables = defineEnvVars({
   ANALYTICS_FINGERPRINT_KEY: { schema: z.string().trim().min(32) },
   APPROVED_OIDC_SUB: {
@@ -48,6 +55,6 @@ export const variables = defineEnvVars({
       "The OpenID Connect provider (Pocket ID) exactly as its discovery document names itself, e.g. https://auth.homelab.einzelmensch.de, without a trailing slash.",
     schema: z.url().refine((value) => !value.endsWith("/"), "must not end with a slash"),
   },
-  OPENCODE_API_KEY: { schema: z.string().trim().min(1) },
-  TYPESAFE_API_KEY: { schema: z.string().trim().min(1) },
+  OPENCODE_API_KEY: { schema: providerKey },
+  TYPESAFE_API_KEY: { schema: providerKey },
 });

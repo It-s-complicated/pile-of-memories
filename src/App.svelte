@@ -32,6 +32,7 @@
   onMount(board.mount);
   // Reclaim live streams that SvelteKit ended cleanly, for example after a server restart.
   $effect(() => board.keepLiveUpdatesFlowing());
+  $effect(() => board.revealCapture());
 
   export async function clearCache(): Promise<void> {
     await board.clearCache();
@@ -55,7 +56,9 @@
     elementsSelectable={!board.browseMode && !board.previewingLayout}
     panOnDrag={true}
     deleteKey={[]}
+    onnodedragstart={() => (board.dragging = true)}
     onnodedragstop={board.saveMovedCards}
+    onmovestart={() => (board.moving = true)}
     onmoveend={board.saveViewport}
   >
     {#if board.boardReady}
@@ -93,6 +96,10 @@
 
   {#if board.persistenceError}
     <BoardNotice message={board.persistenceError} role="alert" />
+  {:else if board.memorySaved && !board.previewingLayout && !board.explorationSeedId}
+    <BoardNotice message="Memory saved" />
+  {:else if board.layoutStale && !board.savingLayout}
+    <BoardNotice message="Board changed. Cancel and reorganize again." />
   {:else if board.reorganizeStatus}
     <BoardNotice message={board.reorganizeStatus} />
   {:else if board.cardsQuery.error && !board.boardReady}
@@ -127,25 +134,23 @@
   />
 {/if}
 
-{#if board.captureOpen}
+{#if board.captureOpen || board.captureSaving}
   <CaptureDialog
+    bind:saving={board.captureSaving}
     initialDraft={board.captureDraft}
-    vocabulary={board.vocabulary}
-    labelsReady={board.labelsReady}
-    boardReady={board.captureReady}
     oncreate={board.addMemory}
-    getPosition={board.getCapturePosition}
     onclose={board.closeCapture}
   />
 {/if}
 
 {#if board.explorationSeedId}
   <ExploreDialog
-    active={!board.captureOpen && !board.previewingLayout}
+    active={!board.captureOpen && !board.captureSaving && !board.previewingLayout}
     seedId={board.explorationSeedId}
     cards={board.activeCards}
     onclose={board.closeExploration}
     onsave={board.captureIdea}
+    memorySaved={board.memorySaved}
   />
 {/if}
 

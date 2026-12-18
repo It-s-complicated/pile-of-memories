@@ -12,6 +12,10 @@ const OPTIONAL_VARIABLES = new Set([
 it("rejects missing required variables and blank values", async () => {
   for (const [name, { schema }] of Object.entries(variables)) {
     for (const value of [undefined, "", " "]) {
+      if (name === "TYPESAFE_API_KEY" || name === "OPENCODE_API_KEY") {
+        expect(await schema["~standard"].validate(value)).toEqual({ value: undefined });
+        continue;
+      }
       if (OPTIONAL_VARIABLES.has(name) && value === undefined) continue;
       const result = await schema["~standard"].validate(value);
       expect(result.issues, `${name} must reject ${JSON.stringify(value)}`).toBeDefined();
