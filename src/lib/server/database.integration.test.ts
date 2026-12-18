@@ -1,8 +1,13 @@
-import { readFile } from "node:fs/promises";
-import { Client, Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { openDatabase } from "./db/migrate";
 import type { Card, CardInput } from "../card";
 import {
+  createLabel,
+  deleteLabel,
+  findCard,
   insertCard,
   insertAutoPlacedCard,
   patchCard,
@@ -35,14 +40,19 @@ vi.mock("./enrichment", async (original) => ({
   enrichMemory: vi.fn(),
 }));
 
-const connectionString = process.env.DATABASE_CONNECTION_STRING;
-const ssl = process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false };
-const runIntegration = process.env.DATABASE_INTEGRATION_TEST === "1" && connectionString;
-const describeIntegration = runIntegration ? describe : describe.skip;
+const folder = mkdtempSync(join(tmpdir(), "memories-test-"));
+const path = join(folder, "test.sqlite");
+let board = openDatabase(path, true);
+vi.mock("./db/client", () => ({ getDb: () => board.db }));
+vi.mock("$app/env/private", () => ({
+  BETTER_AUTH_URL: "http://localhost:5173",
+  ANALYTICS_FINGERPRINT_KEY: "test-key",
+  OPENCODE_API_KEY: "mock",
+  TYPESAFE_API_KEY: "mock",
+}));
 const FIRST_ID = "00000000-0000-4000-8000-000000000001";
 const SECOND_ID = "00000000-0000-4000-8000-000000000002";
 const MISSING_ID = "00000000-0000-4000-8000-000000000099";
-let pool: Pool;
 
 function input(id: string): CardInput {
   return {
@@ -67,68 +77,13 @@ async function nextSnapshot(snapshots: AsyncGenerator<Card[]>): Promise<Card[]> 
   return value;
 }
 
-it("returns snapshots and rejects an exhausted stream without a database", async () => {
-  async function* snapshots(): AsyncGenerator<Card[]> {
-    yield [];
-  }
-  const stream = snapshots();
-  await expect(nextSnapshot(stream)).resolves.toEqual([]);
-  await expect(nextSnapshot(stream)).rejects.toThrow("Card snapshot stream ended");
-});
-
-async function listenerCount(): Promise<number> {
-  const { rows } = await pool.query<{ count: number }>(
-    `SELECT count(*)::integer AS count FROM pg_stat_activity
-     WHERE pid <> pg_backend_pid() AND query ILIKE 'listen%cards_changed%'`,
-  );
-  return rows[0].count;
-}
-
-async function waitForListenerCount(expected: number): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if ((await listenerCount()) === expected) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`Timed out waiting for ${expected} PostgreSQL listeners`);
-}
-
-async function runBlockingTransaction(work: (client: Client) => Promise<void>): Promise<void> {
-  const blocker = new Client({ connectionString: connectionString!, ssl });
-  await blocker.connect();
-  try {
-    await blocker.query("BEGIN");
-    await work(blocker);
-    await blocker.query("COMMIT");
-  } catch (error) {
-    await blocker.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    await blocker.end();
-  }
-}
-
-describeIntegration("PostgreSQL card integration", { concurrent: false }, () => {
-  beforeAll(async () => {
-    if (!new URL(connectionString!).pathname.endsWith("_test")) {
-      throw new Error("Use a disposable database ending in _test");
-    }
-    pool = new Pool({ connectionString: connectionString!, ssl, max: 1 });
-    for (const file of [
-      "../../../migrations/0001_cards.sql",
-      "../../../migrations/0003_enrichment_analytics.sql",
-      "../../../migrations/0004_card_kind.sql",
-      "../../../migrations/0005_drop_card_links.sql",
-      "../../../migrations/0006_managed_labels.sql",
-      "../../../migrations/0007_exploration_analytics.sql",
-      "../../../migrations/0009_memory_captures.sql",
-    ]) {
-      await pool.query(await readFile(new URL(file, import.meta.url), "utf8"));
-    }
-    await pool.query("TRUNCATE cards, memory_captures CASCADE");
+describe("SQLite card integration", () => {
+  beforeEach(() => {
+    board.db.$client.exec("DELETE FROM cards; DELETE FROM memory_captures");
   });
-
-  afterAll(async () => {
-    await pool?.end();
+  afterAll(() => {
+    board.close();
+    rmSync(folder, { recursive: true });
   });
 
   it("commits once, exports exact pending Markdown without job state, then streams only the finished card", async () => {
@@ -142,6 +97,8 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       "saved",
     ]);
     expect(await saveCapture({ ...capture, body: "Different" })).toBe("changed");
+    board.close();
+    board = openDatabase(path);
     expect(await listCards()).toEqual([]);
     const lease = (await claimCapture())!;
     expect(await claimCapture()).toBeNull();
@@ -161,7 +118,6 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     const controller = new AbortController();
     const stream = streamCardSnapshots(listCards, controller.signal);
     try {
-      expect(await nextSnapshot(stream)).toEqual([]);
       expect(await nextSnapshot(stream)).toEqual([]);
       expect(await publishCapture(lease)).toBe(true);
       const capturedAt = snapshot.pendingMemories[0].createdAt.toISOString();
@@ -202,20 +158,25 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     const first = (await claimCapture())!;
     await retryCapture(first);
     expect(await claimCapture()).toBeNull();
-    await pool.query(
-      "UPDATE memory_captures SET next_attempt_at = now(), captured_at = now() - interval '6 minutes' WHERE pending IS NOT NULL",
+    board.db.$client.exec(
+      "UPDATE memory_captures SET next_attempt_at=0,captured_at=0 WHERE pending IS NOT NULL",
     );
     expect(await overdueCaptureCount()).toBe(1);
     const second = (await claimCapture())!;
+    board.close();
+    board = openDatabase(path);
+    expect(await claimCapture()).toBeNull();
     const expire = () =>
-      pool.query("UPDATE memory_captures SET next_attempt_at = now() WHERE pending IS NOT NULL");
-    await expire();
+      board.db.$client.exec(
+        "UPDATE memory_captures SET next_attempt_at=0 WHERE pending IS NOT NULL",
+      );
+    expire();
     expect(await publishCapture(second)).toBe(false);
     const third = (await claimCapture())!;
     await retryCapture(second);
     expect(await publishCapture(second)).toBe(false);
     expect(await claimCapture()).toBeNull();
-    await expire();
+    expire();
     await expect(processNextCapture()).resolves.toBe(true);
     expect(await listCards()).toMatchObject([{ ...capture, tags: [], topics: [] }]);
     expect(await publishCapture(third)).toBe(false);
@@ -239,20 +200,19 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       vocabularyReuseCount: 0,
     };
 
-    const outcome = async () =>
-      (
-        await pool.query(
-          "SELECT status, error_code, generated_title_fingerprint, total_tokens FROM analytics_ai_enrichment_attempts WHERE id = $1",
-          [attempt.id],
+    const outcome = () =>
+      board.db.$client
+        .prepare(
+          "SELECT status, error_code, generated_title_fingerprint, total_tokens FROM analytics_ai_enrichment_attempts WHERE id = ?",
         )
-      ).rows;
+        .all(attempt.id);
     await recordEnrichmentAttemptSucceeded(attempt);
     await recordEnrichmentAttemptFailed({
       ...attempt,
       errorCode: "provider_timeout",
       usage: { promptTokens: null, completionTokens: null, totalTokens: null, providerCost: null },
     });
-    expect(await outcome()).toEqual([
+    expect(outcome()).toEqual([
       {
         status: "failed",
         error_code: "provider_timeout",
@@ -261,7 +221,7 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       },
     ]);
     await recordEnrichmentAttemptSucceeded(attempt);
-    expect(await outcome()).toEqual([
+    expect(outcome()).toEqual([
       {
         status: "succeeded",
         error_code: null,
@@ -275,12 +235,11 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     const runId = crypto.randomUUID();
     const sessionId = crypto.randomUUID();
     const id = crypto.randomUUID();
-    await pool.query(
-      `INSERT INTO analytics_ai_exploration_runs
-      (id, session_id, operation, status, provider, model, selected_card_count, question_character_count)
-      VALUES ($1,$2,'reflection','started','test','test',1,0)`,
-      [runId, sessionId],
-    );
+    board.db.$client
+      .prepare(`INSERT INTO analytics_ai_exploration_runs
+      (id, session_id, operation, status, provider, model, selected_card_count, question_character_count,prompt_version,created_at)
+      VALUES (?,?,'reflection','started','test','test',1,0,'v1',0)`)
+      .run(runId, sessionId);
     await saveCapture({
       id,
       body: "An idea",
@@ -300,16 +259,14 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       { id, body: "An idea", title: "Keep me", kind: "idea", tags: ["Project"], topics: ["AI"] },
     ]);
     expect(
-      (
-        await pool.query(
-          "SELECT card_id, event FROM analytics_ai_exploration_events WHERE run_id=$1",
-          [runId],
-        )
-      ).rows,
+      board.db.$client
+        .prepare("SELECT card_id,event FROM analytics_ai_exploration_events WHERE run_id=?")
+        .all(runId),
     ).toEqual([{ card_id: id, event: "idea_saved" }]);
     expect(
-      (await pool.query("SELECT 1 FROM analytics_ai_enrichment_reviews WHERE card_id=$1", [id]))
-        .rows,
+      board.db.$client
+        .prepare("SELECT 1 FROM analytics_ai_enrichment_reviews WHERE card_id=?")
+        .all(id),
     ).toEqual([]);
     await removeCard(id);
   });
@@ -328,9 +285,9 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
         await processNextCapture();
         expect(await listCards()).toEqual([]);
         expect((await getBoardSnapshot()).pendingMemories).toMatchObject([{ body: capture.body }]);
-        await pool.query("UPDATE memory_captures SET next_attempt_at = now() WHERE id = $1", [
-          capture.id,
-        ]);
+        board.db.$client
+          .prepare("UPDATE memory_captures SET next_attempt_at=0 WHERE id=?")
+          .run(capture.id);
       }
       await processNextCapture();
       await processNextCapture();
@@ -375,10 +332,9 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     expect(await publishCapture((await claimCapture())!)).toBe(false);
     expect(await claimCapture()).toBeNull();
     expect((await getBoardSnapshot()).pendingMemories).toMatchObject([{ body: "Preserved" }]);
-    await pool.query("UPDATE memory_captures SET captured_at = now() - interval '6 minutes'");
+    board.db.$client.exec("UPDATE memory_captures SET captured_at=0");
     expect(await overdueCaptureCount()).toBe(0);
     expect(await listCards()).toMatchObject([{ id: conflict.id, body: "Body" }]);
-    await pool.query("TRUNCATE cards, memory_captures CASCADE");
   });
 
   it("serializes publication with layout Apply even before the next snapshot arrives", async () => {
@@ -394,16 +350,16 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     ]);
     expect(published).toBe(true);
     const cards = await listCards();
-    expect(cards[0].position).toEqual(applied ? proposed[0].position : before.position);
+    expect(cards.find((card) => card.id === before.id)?.position).toEqual(
+      applied ? proposed[0].position : before.position,
+    );
     expect(cards[1].position).not.toEqual(cards[0].position);
     expect(await updateCardPositions(proposed, expected)).toBeNull();
-    await pool.query("TRUNCATE cards, memory_captures CASCADE");
   });
 
   it("rechecks label identities and places simultaneous publications without moving existing cards", async () => {
-    const { rows: labels } = await pool.query(
-      "INSERT INTO memory_labels (name, kind) VALUES ('Old area','tag'), ('Gone','topic') RETURNING id",
-    );
+    const old = await createLabel({ name: "Old area", kind: "tag", description: "" });
+    const gone = await createLabel({ name: "Gone", kind: "topic", description: "" });
     const anchor = await insertCard({
       ...input(crypto.randomUUID()),
       tags: ["Old area"],
@@ -421,11 +377,9 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     }));
     await Promise.all(captures.map(saveCapture));
     const leases = await Promise.all(captures.map(() => claimCapture()));
-    await pool.query("UPDATE memory_labels SET name = 'Current', kind = 'topic' WHERE id = $1", [
-      labels[0].id,
-    ]);
-    await pool.query("DELETE FROM memory_labels WHERE id = $1", [labels[1].id]);
-    await pool.query("INSERT INTO memory_labels (name, kind) VALUES ('Gone','topic')");
+    await updateLabel(old.id, { name: "Current", kind: "topic", description: "" });
+    await deleteLabel(gone.id);
+    await createLabel({ name: "Gone", kind: "topic", description: "" });
     expect(await Promise.all(leases.map((lease) => publishCapture(lease!, enrichment)))).toEqual([
       true,
       true,
@@ -440,11 +394,9 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
       expect(card.tags).toEqual([]);
       expect(card.topics).toEqual(["Current"]);
     }
-    await pool.query("DELETE FROM memory_labels WHERE name IN ('Current','Gone')");
   });
 
   it("keeps concurrent MCP auto-placement and capture publication in separate slots", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
     const { position, ...draft } = input(crypto.randomUUID());
     await saveCapture({ id: crypto.randomUUID(), body: "From the board", position });
     const capture = (await claimCapture())!;
@@ -469,13 +421,11 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
   });
 
   it("canonicalizes managed labels and cascades rename, retype, and deletion to archived cards", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
-    const {
-      rows: [label],
-    } = await pool.query<{ id: string }>(
-      `INSERT INTO memory_labels (name, kind, description)
-       VALUES ('Integration area', 'tag', 'A test area') RETURNING id`,
-    );
+    const label = await createLabel({
+      name: "Integration area",
+      kind: "tag",
+      description: "A test area",
+    });
     const card = await insertCard({
       ...input(FIRST_ID),
       tags: [],
@@ -484,10 +434,7 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     });
     expect(card.tags).toEqual(["Integration area"]);
     expect(card.topics).toEqual([]);
-    await pool.query(
-      "UPDATE memory_labels SET name = 'Integration topic', kind = 'topic' WHERE id = $1",
-      [label.id],
-    );
+    await updateLabel(label.id, { name: "Integration topic", kind: "topic", description: "" });
     expect((await listCards())[0]).toMatchObject({
       tags: [],
       topics: ["Integration topic"],
@@ -495,114 +442,53 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     });
     await expect(
       updateCard(FIRST_ID, { tags: ["Unknown label"], topics: [] }),
-    ).rejects.toMatchObject({ code: "23503" });
+    ).rejects.toMatchObject({ code: "unknown_label" });
     expect((await listCards())[0].topics).toEqual(["Integration topic"]);
-    await pool.query("DELETE FROM memory_labels WHERE id = $1", [label.id]);
+    await deleteLabel(label.id);
     expect((await listCards())[0]).toMatchObject({ tags: [], topics: [], archived: true });
   });
 
-  it("persists concurrent edits to different labels on the same card after a deadlock", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
-    const { rows: labels } = await pool.query<{ id: string; name: string; kind: "tag" | "topic" }>(
-      `INSERT INTO memory_labels (name, kind) VALUES
-       ('Concurrent first', 'tag'), ('Concurrent second', 'topic') RETURNING *`,
-    );
-    await insertCard({ ...input(FIRST_ID), tags: [labels[0].name], topics: [labels[1].name] });
-    const locked = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const blocking = runBlockingTransaction(async (blocker) => {
-      await blocker.query("SELECT id FROM cards WHERE id = $1 FOR UPDATE", [FIRST_ID]);
-      locked.resolve();
-      await release.promise;
+  it("preserves order, Unicode uniqueness and content timestamps across label edits", async () => {
+    await createLabel({ name: "Straße", kind: "topic", description: "" });
+    await expect(
+      createLabel({ name: "STRAẞE", kind: "tag", description: "" }),
+    ).rejects.toMatchObject({ code: "duplicate_label" });
+    const label = await createLabel({ name: "École", kind: "topic", description: "" });
+    await expect(
+      createLabel({ name: "e\u0301COLE", kind: "tag", description: "" }),
+    ).rejects.toMatchObject({ code: "duplicate_label" });
+    await insertCard({ ...input(FIRST_ID), topics: ["Vue", "école", "CSS", "ÉCOLE"] });
+    board.db.$client.exec("UPDATE cards SET updated_at=0");
+    await updateLabel(label.id, { name: "École", kind: "topic", description: "French" });
+    expect(await findCard(FIRST_ID)).toMatchObject({
+      topics: ["Vue", "École", "CSS"],
+      updatedAt: "1970-01-01T00:00:00.000Z",
     });
-    await locked.promise;
-    const edits = Promise.allSettled(
-      labels.map((label) =>
-        updateLabel(label.id, {
-          name: `${label.name} renamed`,
-          kind: label.kind,
-          description: "Renamed concurrently",
-        }),
-      ),
-    );
-    try {
-      // Both edits hold their label row and wait for the same card before we release it.
-      await expect
-        .poll(async () => {
-          const {
-            rows: [row],
-          } = await pool.query<{ count: number }>(
-            `SELECT count(*)::integer AS count FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'
-             AND query LIKE '%UPDATE memory_labels SET name%'`,
-          );
-          return row.count;
-        })
-        .toBe(2);
-    } finally {
-      release.resolve();
-      await blocking;
-    }
-    expect(await edits).toMatchObject([{ status: "fulfilled" }, { status: "fulfilled" }]);
-    expect((await listCards())[0]).toMatchObject({
-      tags: ["Concurrent first renamed"],
-      topics: ["Concurrent second renamed"],
+    const snapshot = getBoardSnapshot();
+    await updateLabel(label.id, { name: "School", kind: "topic", description: "" });
+    expect((await snapshot).memories[0].topics).toContain("École");
+    expect((await snapshot).vocabulary.find((l) => l.id === label.id)).toMatchObject({
+      name: "École",
+      usageCount: 1,
     });
-    for (const { id } of labels) {
-      await pool.query("DELETE FROM memory_labels WHERE id = $1", [id]);
-    }
-  }, 10_000);
-
-  it("exports one board state when a label rename commits between its reads", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
-    const {
-      rows: [label],
-    } = await pool.query<{ id: string }>(
-      `INSERT INTO memory_labels (name, kind)
-       VALUES ('Snapshot before', 'tag') RETURNING id`,
-    );
-    await insertCard({ ...input(FIRST_ID), tags: ["Snapshot before"] });
-    const locked = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const blocking = runBlockingTransaction(async (blocker) => {
-      await blocker.query("LOCK TABLE memory_labels IN ACCESS EXCLUSIVE MODE");
-      locked.resolve();
-      await release.promise;
-      await blocker.query("UPDATE memory_labels SET name = 'Snapshot after' WHERE id = $1", [
-        label.id,
-      ]);
+    expect(await findCard(FIRST_ID)).toMatchObject({
+      topics: ["Vue", "School", "CSS"],
+      updatedAt: expect.not.stringContaining("1970"),
     });
-    await locked.promise;
-    const exporting = getBoardSnapshot();
-    try {
-      await expect
-        .poll(async () => {
-          const {
-            rows: [row],
-          } = await pool.query<{ count: number }>(
-            `SELECT count(*)::integer AS count FROM pg_stat_activity
-             WHERE datname = current_database() AND wait_event_type = 'Lock'
-             AND query LIKE '%FROM memory_labels label%'`,
-          );
-          return row.count;
-        })
-        .toBe(1);
-    } finally {
-      release.resolve();
-      await blocking;
-    }
-    const { memories, vocabulary } = await exporting;
-    expect(memories[0].tags).toEqual(["Snapshot before"]);
-    expect(vocabulary.find(({ id }) => id === label.id)?.name).toBe("Snapshot before");
-    expect((await listCards())[0].tags).toEqual(["Snapshot after"]);
-    await pool.query("DELETE FROM memory_labels WHERE id = $1", [label.id]);
+    board.db.$client.exec("UPDATE cards SET updated_at=0");
+    await deleteLabel(label.id);
+    expect(await findCard(FIRST_ID)).toMatchObject({
+      topics: ["Vue", "CSS"],
+      updatedAt: expect.not.stringContaining("1970"),
+    });
+    expect(await findCard(MISSING_ID)).toBeNull();
   });
 
   it("updates a position batch atomically without changing content timestamps", async () => {
     await insertCard(input(FIRST_ID));
     await insertCard(input(SECOND_ID));
     const contentTimestamp = new Date("2020-01-02T03:04:05.000Z");
-    await pool.query("UPDATE cards SET updated_at = $1", [contentTimestamp]);
+    board.db.$client.prepare("UPDATE cards SET updated_at = ?").run(contentTimestamp.getTime());
 
     const updated = await updateCardPositions([
       { id: FIRST_ID, position: { x: 10, y: 20 } },
@@ -630,10 +516,9 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
   });
 
   it("changes the update date only for content edits", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
     await insertCard(input(FIRST_ID));
     const contentTimestamp = new Date("2020-01-02T03:04:05.000Z");
-    await pool.query("UPDATE cards SET updated_at = $1", [contentTimestamp]);
+    board.db.$client.prepare("UPDATE cards SET updated_at = ?").run(contentTimestamp.getTime());
 
     const archived = await updateCard(FIRST_ID, { archived: true });
     expect(archived?.updatedAt).toBe(contentTimestamp.toISOString());
@@ -646,35 +531,56 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
   });
 
   it("persists and changes card types", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
     expect((await insertCard(input(FIRST_ID))).kind).toBe("idea");
     expect((await updateCard(FIRST_ID, { kind: "note" }))?.kind).toBe("note");
     expect((await listCards())[0].kind).toBe("note");
-    await expect(
-      pool.query("UPDATE cards SET kind = 'task' WHERE id = $1", [FIRST_ID]),
-    ).rejects.toThrow();
+    expect(() => board.db.$client.exec("UPDATE cards SET kind = 'task'")).toThrow();
   });
 
   it("derives links from Markdown without a stored links column", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
     const card = { ...input(FIRST_ID), body: "Read [this](https://example.com)." };
     expect((await insertCard(card)).links).toEqual(["https://example.com"]);
     expect(
-      (await pool.query("SELECT * FROM cards WHERE id = $1", [FIRST_ID])).rows[0],
+      board.db.$client.prepare("SELECT * FROM cards WHERE id=?").get(FIRST_ID),
     ).not.toHaveProperty("links");
     expect((await listCards())[0].links).toEqual(["https://example.com"]);
     expect((await updateCard(FIRST_ID, { body: "No links" }))?.links).toEqual([]);
   });
 
+  it("streams committed MCP writes and label changes to both queries, but not rolled-back edits", async () => {
+    const controller = new AbortController();
+    const cardStream = streamCardSnapshots(listCards, controller.signal);
+    const catalog = streamCardSnapshots(listLabels, controller.signal);
+    try {
+      await cardStream.next();
+      await catalog.next();
+      const label = await createLabel({ name: "First", kind: "tag", description: "" });
+      expect((await catalog.next()).value).toContainEqual({ ...label, usageCount: 0 });
+      await nextSnapshot(cardStream);
+      const { position, ...draft } = input(FIRST_ID);
+      await insertAutoPlacedCard({ ...draft, tags: ["First"] }, () => position);
+      expect(await nextSnapshot(cardStream)).toMatchObject([{ tags: ["First"] }]);
+      expect((await catalog.next()).value).toContainEqual({ ...label, usageCount: 1 });
+      const next = nextSnapshot(cardStream);
+      await expect(
+        patchCard(FIRST_ID, { body: "Never saved", topics: ["Missing"] }),
+      ).rejects.toMatchObject({ code: "unknown_label" });
+      await updateLabel(label.id, { name: "Second", kind: "topic", description: "" });
+      expect(await next).toMatchObject([{ body: "Body", tags: [], topics: ["Second"] }]);
+      await deleteLabel(label.id);
+      expect(await nextSnapshot(cardStream)).toMatchObject([{ topics: [] }]);
+    } finally {
+      controller.abort();
+      await cardStream.return(undefined);
+      await catalog.return(undefined);
+    }
+  });
+
   it("streams authoritative snapshots and releases its listener", async () => {
-    await pool.query("TRUNCATE cards CASCADE");
     const controller = new AbortController();
     const snapshots = streamCardSnapshots(listCards, controller.signal);
 
     expect(await nextSnapshot(snapshots)).toEqual([]);
-    const subscribed = nextSnapshot(snapshots);
-    await waitForListenerCount(1);
-    expect(await subscribed).toEqual([]);
 
     await insertCard(input(FIRST_ID));
     expect(await nextSnapshot(snapshots)).toMatchObject([{ id: FIRST_ID, title: "Card 1" }]);
@@ -690,6 +596,5 @@ describeIntegration("PostgreSQL card integration", { concurrent: false }, () => 
     const waiting = snapshots.next();
     controller.abort();
     await expect(waiting).resolves.toEqual({ value: undefined, done: true });
-    await waitForListenerCount(0);
   });
 });

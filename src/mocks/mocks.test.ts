@@ -15,7 +15,7 @@ import {
 import { signMockAccessToken } from "./pocket-id.js";
 import { withMockedServices } from "./server.js";
 
-const env = vi.hoisted(() => ({ database: "postgresql://mock@127.0.0.1/board_mock" }));
+const env = vi.hoisted(() => ({ database: ".data/mock.sqlite" }));
 const ISSUER = "https://auth.pile-of-memories.test";
 vi.mock("$app/env/private", () => ({
   APPROVED_OIDC_SUB: "owner-sub",
@@ -26,7 +26,7 @@ vi.mock("$app/env/private", () => ({
   OIDC_ISSUER: "https://auth.pile-of-memories.test",
   OPENCODE_API_KEY: "mock",
   TYPESAFE_API_KEY: "mock",
-  get DATABASE_CONNECTION_STRING() {
+  get DATABASE_PATH() {
     return env.database;
   },
 }));
@@ -199,7 +199,7 @@ it("fails requests to services that are not mocked", async () => {
 });
 
 it("refuses to start against a database that is not a mock", () => {
-  env.database = "postgresql://owner@127.0.0.1:15432/postgres";
+  env.database = "/data/memories.sqlite";
 
-  expect(() => withMockedServices(() => new Response())).toThrow("ends in _mock");
+  expect(() => withMockedServices(() => new Response())).toThrow(".data/mock.sqlite");
 });

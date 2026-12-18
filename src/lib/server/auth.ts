@@ -2,7 +2,6 @@ import {
   APPROVED_OIDC_SUB,
   BETTER_AUTH_SECRET,
   BETTER_AUTH_URL,
-  DATABASE_CONNECTION_STRING,
   OIDC_CLIENT_ID,
   OIDC_CLIENT_SECRET,
   OIDC_ISSUER,
@@ -10,21 +9,18 @@ import {
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { genericOAuth } from "better-auth/plugins";
-import { Pool } from "pg";
+import { building } from "$app/env";
+import { DatabaseSync } from "node:sqlite";
+import { database } from "./db/client";
 import { isApprovedAccount, OIDC_PROVIDER_ID } from "./auth-policy";
-import { databaseSslConfig } from "./database-options.js";
-
-const pool = new Pool({
-  connectionString: DATABASE_CONNECTION_STRING,
-  max: 2,
-  ssl: databaseSslConfig,
-});
+// Build-time route analysis must not open the board or run migrations.
+const client = building ? new DatabaseSync(":memory:") : database().auth;
 
 export const auth = betterAuth({
   appName: "Pile of Memories",
   baseURL: BETTER_AUTH_URL,
   secret: BETTER_AUTH_SECRET,
-  database: pool,
+  database: client,
   plugins: [
     // Pocket ID, the shared passkey OpenID Connect provider. Discovery supplies the endpoints,
     // issuer and JWKS: the callback's RFC 9207 `iss` must match, and the ID token is verified
@@ -80,12 +76,9 @@ export const auth = betterAuth({
 
 export async function isApprovedUser(userId: string): Promise<boolean> {
   if (!APPROVED_OIDC_SUB) return false;
-  const result = await pool.query(
-    `SELECT 1 FROM account
-     WHERE "userId" = $1 AND "providerId" = $2 AND "accountId" = $3`,
-    [userId, OIDC_PROVIDER_ID, APPROVED_OIDC_SUB],
-  );
-  return result.rowCount === 1;
+  return !!client
+    .prepare("SELECT 1 FROM account WHERE userId = ? AND providerId = ? AND accountId = ?")
+    .get(userId, OIDC_PROVIDER_ID, APPROVED_OIDC_SUB);
 }
 
 export type AuthSession = typeof auth.$Infer.Session;

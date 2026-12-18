@@ -830,7 +830,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
           ...(args.autoEnrich ? { enriched: true } : {}),
         });
       } catch (error) {
-        if (databaseErrorCode(error) === "23503") {
+        if (databaseErrorCode(error) === "unknown_label") {
           return errorResult(
             "One or more tags or topics do not exist in the managed vocabulary. Call list_labels to inspect existing labels or create_label to add new ones first.",
           );
@@ -894,7 +894,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         if (error instanceof CardValidationError) {
           return errorResult(error.message);
         }
-        if (databaseErrorCode(error) === "23503") {
+        if (databaseErrorCode(error) === "unknown_label") {
           return errorResult(
             "One or more tags or topics do not exist in the managed vocabulary. Call list_labels to inspect existing labels or create_label to add new ones first.",
           );
@@ -936,7 +936,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         const created = await createLabel(parsed.data);
         return jsonTextResult({ label: created });
       } catch (error) {
-        if (databaseErrorCode(error) === "23505") {
+        if (databaseErrorCode(error) === "duplicate_label") {
           return errorResult(
             `A tag or topic named "${parsed.data.name}" already exists. Reuse it or choose a different name.`,
           );

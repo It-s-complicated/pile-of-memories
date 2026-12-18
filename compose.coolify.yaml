@@ -1,5 +1,5 @@
 # Coolify generates SERVICE_* values; plain Docker Compose does not generate them.
-# PostgreSQL is a separate Coolify resource, not part of this application's lifecycle.
+# Let Coolify scope the named volume per app and PR; never set a fixed volume name.
 services:
   app:
     build:
@@ -7,6 +7,8 @@ services:
       dockerfile: Dockerfile
       target: runtime
     restart: unless-stopped
+    volumes:
+      - memories:/data
     expose:
       - "3000"
     environment:
@@ -17,9 +19,8 @@ services:
       BETTER_AUTH_SECRET: ${SERVICE_BASE64_64_APP:?}
       ANALYTICS_FINGERPRINT_KEY: ${SERVICE_BASE64_64_ANALYTICS:?}
       APPROVED_OIDC_SUB: ${APPROVED_OIDC_SUB:?}
-      DATABASE_CONNECTION_STRING: ${DATABASE_CONNECTION_STRING:?}
-      DATABASE_LISTEN_CONNECTION_STRING: ${DATABASE_LISTEN_CONNECTION_STRING:?}
-      DATABASE_SSL: ${DATABASE_SSL:-true}
+      DATABASE_PATH: ${DATABASE_PATH:-/data/memories.sqlite}
+      DATABASE_PREVIEW: ${DATABASE_PREVIEW:-false}
       OIDC_ISSUER: ${OIDC_ISSUER:-https://auth.homelab.einzelmensch.de}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
@@ -27,3 +28,6 @@ services:
       OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
       PROTOCOL_HEADER: x-forwarded-proto
+
+volumes:
+  memories: {}

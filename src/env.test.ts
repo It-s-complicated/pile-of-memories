@@ -2,7 +2,7 @@ import { expect, it } from "vite-plus/test";
 import { variables } from "./env";
 
 const OPTIONAL_VARIABLES = new Set([
-  "DATABASE_SSL",
+  "DATABASE_PREVIEW",
   "MCP_DEV_BYPASS",
   "MCP_OAUTH_ALLOWED_SUBS",
   "MCP_OAUTH_ISSUER",
@@ -44,18 +44,4 @@ it("rejects trailing slashes on MCP_OAUTH_ISSUER and MCP_RESOURCE_URI", async ()
       )
     ).issues,
   ).toBeDefined();
-});
-
-it.each([
-  [undefined, "true"],
-  ["true", "true"],
-  ["false", "false"],
-])("resolves DATABASE_SSL=%j to %s", async (value, expected) => {
-  const result = await variables.DATABASE_SSL.schema["~standard"].validate(value);
-  expect(result).toEqual({ value: expected });
-});
-
-it("rejects invalid DATABASE_SSL values instead of defaulting them", async () => {
-  const result = await variables.DATABASE_SSL.schema["~standard"].validate("yes");
-  expect(result.issues).toBeDefined();
 });

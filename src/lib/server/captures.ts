@@ -1,67 +1,81 @@
+import { createHash } from "node:crypto";
+import { and, count, eq, gt, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import * as z from "zod";
 import { captureInputSchema, cardInputSchema, type CaptureInput } from "../card";
 import { fallbackTitle, type EnrichmentOutput } from "../enrichment";
 import type { LabelDefinition } from "../labels";
-import { getPool, listCards, recordExplorationEvent, withPlacementLock } from "./database";
+import { insertCardRow, insertExplorationEvent, readCards, writeBoard } from "./database";
+import { getDb } from "./db/client";
+import { captures, cards, labels } from "./db/schema";
 import { placeMemory } from "./placement";
 
-// The same row becomes a content-free receipt when the card is published.
-// Include the random ID, not the viewport: a retry can come from a different pan.
 export async function saveCapture(
   input: CaptureInput,
 ): Promise<"saved" | "changed" | "unavailable"> {
+  // Retain the PostgreSQL digest contract, including schema key order and
+  // request ID but excluding the viewport (which can change on retry).
   const { position, ...content } = captureInputSchema.parse(input);
   const { id } = content;
-  const serialized = JSON.stringify(content);
-  const db = getPool();
-  const inserted = await db.query(
-    `INSERT INTO memory_captures (id, fingerprint, pending)
-     SELECT $1, sha256(convert_to($2, 'UTF8')), $3
-     WHERE NOT EXISTS (SELECT 1 FROM cards WHERE id = $1)
-     ON CONFLICT DO NOTHING`,
-    [id, serialized, { ...content, position }],
+  const fingerprint = createHash("sha256").update(JSON.stringify(content)).digest("hex");
+  return getDb().transaction(
+    (tx) => {
+      const receipt = tx.select().from(captures).where(eq(captures.id, id)).get();
+      if (receipt) {
+        if (!receipt.fingerprint) return "unavailable";
+        return receipt.fingerprint === fingerprint ? "saved" : "changed";
+      }
+      if (tx.select({ id: cards.id }).from(cards).where(eq(cards.id, id)).get())
+        return "unavailable";
+      const now = Date.now();
+      tx.insert(captures)
+        .values({
+          id,
+          fingerprint,
+          pending: { ...content, position },
+          capturedAt: now,
+          nextAttemptAt: now,
+        })
+        .run();
+      return "saved";
+    },
+    { behavior: "immediate" },
   );
-  if (inserted.rowCount) return "saved";
-
-  // A separate statement sees a simultaneous insert that won the unique constraint.
-  const {
-    rows: [receipt],
-  } = await db.query<{ matches: boolean | null }>(
-    "SELECT fingerprint = sha256(convert_to($2, 'UTF8')) AS matches FROM memory_captures WHERE id = $1",
-    [id, serialized],
-  );
-  if (receipt?.matches == null) return "unavailable";
-  return receipt.matches ? "saved" : "changed";
 }
 
-type CaptureLease = {
-  input: CaptureInput;
-  attempts: number;
-};
+type CaptureLease = { input: CaptureInput; attempts: number };
 
-// The next due time doubles as crash recovery. A later claim increments attempts,
-// so an old provider reply can never publish over it. No transaction spans the call.
 export async function claimCapture(): Promise<CaptureLease | null> {
-  const {
-    rows: [row],
-  } = await getPool().query<CaptureLease>(
-    `UPDATE memory_captures SET attempts = attempts + 1,
-       next_attempt_at = clock_timestamp() + interval '90 seconds'
-     WHERE id = (
-       SELECT id FROM memory_captures WHERE next_attempt_at <= now()
-       ORDER BY next_attempt_at, captured_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
-     )
-     RETURNING pending AS input, attempts`,
-  );
-  return row ?? null;
+  const db = getDb();
+  const now = Date.now();
+  const due = db
+    .select({ id: captures.id })
+    .from(captures)
+    .where(lte(captures.nextAttemptAt, now))
+    .orderBy(captures.nextAttemptAt, captures.capturedAt, captures.id)
+    .limit(1);
+  const row = db
+    .update(captures)
+    .set({ attempts: sql`${captures.attempts}+1`, nextAttemptAt: now + 90_000 })
+    .where(inArray(captures.id, due))
+    .returning()
+    .get();
+  return row ? { input: row.pending!, attempts: row.attempts } : null;
 }
 
-export async function retryCapture({ input, attempts }: CaptureLease): Promise<void> {
-  await getPool().query(
-    `UPDATE memory_captures SET next_attempt_at = clock_timestamp() + $3 * interval '1 second'
-     WHERE id = $1 AND attempts = $2 AND next_attempt_at > clock_timestamp()`,
-    [input.id, attempts, attempts === 1 ? 5 : 20],
+function active({ input, attempts }: CaptureLease) {
+  return and(
+    eq(captures.id, input.id),
+    eq(captures.attempts, attempts),
+    gt(captures.nextAttemptAt, Date.now()),
   );
+}
+
+export async function retryCapture(lease: CaptureLease) {
+  getDb()
+    .update(captures)
+    .set({ nextAttemptAt: Date.now() + (lease.attempts === 1 ? 5000 : 20000) })
+    .where(active(lease))
+    .run();
 }
 
 export type CaptureEnrichment = {
@@ -70,7 +84,7 @@ export type CaptureEnrichment = {
 };
 
 export async function publishCapture(
-  { input, attempts }: CaptureLease,
+  lease: CaptureLease,
   enrichment?: CaptureEnrichment,
 ): Promise<boolean> {
   const suggested = new Set([
@@ -78,100 +92,75 @@ export async function publishCapture(
     ...(enrichment?.output.topics ?? []),
   ]);
   const ids =
-    enrichment?.vocabulary.filter(({ name }) => suggested.has(name)).map(({ id }) => id) ?? [];
-  return withPlacementLock(async (client) => {
-    // Resolve identities, not old names: follow renames and retypes, ignore deleted
-    // labels even if their names have been reused. Lock through the assignment trigger.
-    const { rows: labels } = await client.query<Pick<LabelDefinition, "kind" | "name">>(
-      `SELECT name, kind FROM memory_labels WHERE id = ANY($1::uuid[])
-       ORDER BY array_position($1::uuid[], id) FOR SHARE`,
-      [ids],
-    );
-    const assignments = {
-      tags: labels.filter(({ kind }) => kind === "tag").map(({ name }) => name),
-      topics: labels.filter(({ kind }) => kind === "topic").map(({ name }) => name),
-    };
-    const draft = {
-      ...assignments,
-      title: input.title ?? enrichment?.output.title ?? fallbackTitle(input.body),
-      body: input.body,
-    };
-    const card = cardInputSchema.parse({
-      id: input.id,
-      ...draft,
-      kind: input.kind ?? enrichment?.output.kind ?? "memory",
-      archived: false,
-      position: placeMemory(await listCards(client), draft, input.position),
-    });
-    // Read the original text directly from the locked capture. A failed insert
-    // rolls back without consuming the pending memory. Never upsert a card.
-    const result = await client.query(
-      `INSERT INTO cards (id, body, created_at, updated_at, kind, title, x, y, tags, topics)
-       SELECT id, pending->>'body', captured_at, captured_at, $3, $4, $5, $6, $7, $8
-       FROM memory_captures WHERE id = $1 AND attempts = $2 AND next_attempt_at > clock_timestamp()
-       FOR UPDATE`,
-      [
-        card.id,
-        attempts,
-        card.kind,
-        card.title,
-        card.position.x,
-        card.position.y,
-        card.tags,
-        card.topics,
-      ],
-    );
-    if (!result.rowCount) return false;
-    await client.query(
-      `UPDATE memory_captures SET pending = NULL, next_attempt_at = NULL
-       WHERE id = $1`,
-      [card.id],
-    );
-    // Keep the idea_saved event atomic with publication but never make a
-    // telemetry failure block the memory itself.
-    const { exploration } = input;
-    if (exploration) {
-      await client.query("SAVEPOINT idea_event");
-      try {
-        await recordExplorationEvent(
-          {
-            sessionId: exploration.sessionId,
-            runId: exploration.runId,
-            ideaIndex: exploration.ideaIndex,
-            selectedCardCount: exploration.sourceCardCount,
-            event: "idea_saved",
-            cardId: input.id,
-          },
-          client,
-        );
-      } catch {
-        await client.query("ROLLBACK TO SAVEPOINT idea_event");
-        console.warn("Could not record exploration save");
+    enrichment?.vocabulary.filter((label) => suggested.has(label.name)).map((label) => label.id) ??
+    [];
+  try {
+    return writeBoard((tx) => {
+      const row = tx.select().from(captures).where(active(lease)).get();
+      if (!row?.pending) return false;
+      const input = captureInputSchema.parse(row.pending);
+      // Resolve identities, not old names. Ignore deleted labels even if
+      // their names have been reused while the provider was working.
+      const current = tx.select().from(labels).where(inArray(labels.id, ids)).all();
+      const names = (kind: "tag" | "topic") =>
+        ids.flatMap((id) => {
+          const label = current.find((item) => item.id === id);
+          return label?.kind === kind ? [label.name] : [];
+        });
+      const draft = {
+        tags: names("tag"),
+        topics: names("topic"),
+        title: input.title ?? enrichment?.output.title ?? fallbackTitle(input.body),
+        body: input.body,
+      };
+      const card = cardInputSchema.parse({
+        id: row.id,
+        ...draft,
+        kind: input.kind ?? enrichment?.output.kind ?? "memory",
+        archived: false,
+        position: placeMemory(readCards(tx), draft, input.position),
+      });
+      if (
+        !tx.update(captures).set({ pending: null, nextAttemptAt: null }).where(active(lease)).run()
+          .changes
+      )
+        return false;
+      insertCardRow(tx, card, row.capturedAt);
+      const { exploration } = input;
+      if (exploration) {
+        try {
+          tx.transaction((sp) =>
+            insertExplorationEvent(sp, {
+              sessionId: exploration.sessionId,
+              runId: exploration.runId,
+              ideaIndex: exploration.ideaIndex,
+              selectedCardCount: exploration.sourceCardCount,
+              event: "idea_saved",
+              cardId: row.id,
+            }),
+          );
+        } catch {
+          console.warn("Could not record exploration save");
+        }
       }
-    }
-    return true;
-  }).catch(async (error: unknown) => {
-    // Invalid data or a constraint conflict won't heal on retry. Keep the text
-    // exportable for repair. Transport failures instead recover on the next claim.
-    const code =
-      error instanceof z.ZodError
-        ? "validation"
-        : z.object({ code: z.string().regex(/^(22|23)[A-Z0-9]{3}$/) }).safeParse(error).data?.code;
-    if (!code) throw error;
-    await getPool().query(
-      "UPDATE memory_captures SET next_attempt_at = NULL WHERE id = $1 AND attempts = $2 AND next_attempt_at > clock_timestamp()",
-      [input.id, attempts],
-    );
-    console.error("Memory capture needs database repair", { code });
+      return true;
+    });
+  } catch (error) {
+    // SQLITE_CONSTRAINT (including extended codes) or bad input: retain
+    // pending Markdown for repair. Other failures recover on lease expiry.
+    const cause = error instanceof Error ? (error.cause ?? error) : error;
+    const code = z.object({ errcode: z.number() }).safeParse(cause).data?.errcode;
+    if (!(error instanceof z.ZodError) && (code === undefined || (code & 255) !== 19)) throw error;
+    getDb().update(captures).set({ nextAttemptAt: null }).where(active(lease)).run();
+    console.error("Memory capture needs database repair", { code: code ?? "validation" });
     return false;
-  });
+  }
 }
 
-export async function overdueCaptureCount(): Promise<number> {
-  const {
-    rows: [row],
-  } = await getPool().query<{ count: number }>(
-    "SELECT count(*)::int AS count FROM memory_captures WHERE next_attempt_at IS NOT NULL AND captured_at < now() - interval '5 minutes'",
-  );
-  return row.count;
+export async function overdueCaptureCount() {
+  return getDb()
+    .select({ count: count() })
+    .from(captures)
+    .where(and(isNotNull(captures.nextAttemptAt), lt(captures.capturedAt, Date.now() - 300_000)))
+    .get()!.count;
 }

@@ -16,13 +16,8 @@ export const variables = defineEnvVars({
   },
   BETTER_AUTH_SECRET: { schema: z.string().trim().min(32) },
   BETTER_AUTH_URL: { schema: z.url() },
-  DATABASE_CONNECTION_STRING: { schema: z.string().trim().min(1) },
-  DATABASE_LISTEN_CONNECTION_STRING: { schema: z.string().trim().min(1) },
-  DATABASE_SSL: {
-    description:
-      "Defaults to true. Set to false only when the database does not serve TLS, such as a database on a private container network.",
-    schema: z.enum(["true", "false"]).default("true"),
-  },
+  DATABASE_PATH: { schema: z.string().trim().min(1) },
+  DATABASE_PREVIEW: { schema: z.enum(["true", "false"]).default("false") },
   MCP_DEV_BYPASS: {
     description:
       "Set to true to allow unauthenticated local /api/mcp requests when MCP_RESOURCE_URI is unset.",

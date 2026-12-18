@@ -75,7 +75,7 @@ it("returns authoritative edits for the local cache", async () => {
 });
 
 it("reports stale label assignments as conflicts for edits", async () => {
-  database.updateCard.mockRejectedValue({ code: "23503", detail: "Private SQL" });
+  database.updateCard.mockRejectedValue({ code: "unknown_label", detail: "Private SQL" });
   const expected = {
     status: 409,
     body: {

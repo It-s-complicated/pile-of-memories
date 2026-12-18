@@ -32,7 +32,7 @@ export const saveLabel = form(saveLabelSchema, async ({ id, ...label }, issue) =
   try {
     saved = id ? await updateLabelInDatabase(id, label) : await createLabelInDatabase(label);
   } catch (caught) {
-    if (databaseErrorSchema.safeParse(caught).data?.code === "23505") {
+    if (databaseErrorSchema.safeParse(caught).data?.code === "duplicate_label") {
       invalid(issue.name("A tag or topic with that name already exists. Choose a different name."));
     }
     databaseFailure();

@@ -10,8 +10,6 @@ const { authenticateMcpRequest, listCards } = vi.hoisted(() => ({
 vi.mock("$app/env/private", () => ({
   ANALYTICS_FINGERPRINT_KEY: "test-analytics-fingerprint-key-at-least-32-chars",
   BETTER_AUTH_URL: "https://memories.example.test",
-  DATABASE_CONNECTION_STRING: "postgresql://test",
-  DATABASE_SSL: "false",
   OIDC_ISSUER: "https://auth.example.test",
   MCP_OAUTH_ISSUER: undefined,
   MCP_RESOURCE_URI: undefined,

@@ -4,6 +4,8 @@ build
 dist
 .netlify
 .data
+*.sqlite*
+*.db*
 .vitest
 .git
 .env

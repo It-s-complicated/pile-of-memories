@@ -1,7 +1,7 @@
 import * as z from "zod";
-import { explorationOriginSchema } from "./exploration-analytics";
-import { labelsSchema, MAX_LABELS } from "./labels";
-import { httpUrlSchema } from "./markdown";
+import { explorationOriginSchema } from "./exploration-analytics.ts";
+import { labelsSchema, MAX_LABELS } from "./labels.ts";
+import { httpUrlSchema } from "./markdown.ts";
 
 export const cardIdSchema = z.uuidv4();
 export const cardKindSchema = z.enum(["memory", "idea", "note"]);

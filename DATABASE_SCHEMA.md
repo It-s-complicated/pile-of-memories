@@ -1,82 +1,75 @@
 # Database schema
 
-`migrations/0001_cards.sql` owns the cards table and its change-notification trigger;
-`migrations/0002_better_auth.sql` owns Better Auth's user, session, account, and verification
-tables; `migrations/0003_enrichment_analytics.sql` owns the private AI-enrichment analytics tables,
-views, row-level security, and grants. `migrations/0004_card_kind.sql` adds the card kind
-(`memory`, `idea`, or `note`), assigning `memory` to all existing cards.
-`migrations/0005_drop_card_links.sql` removes the unused stored links column.
-`migrations/0006_managed_labels.sql` adds the private `memory_labels` catalog and assignment triggers.
-`migrations/0007_exploration_analytics.sql` adds private exploration run/event analytics and
-distinguishes generated titles from titles supplied by an exploration draft.
-`migrations/0008_refine_tag_descriptions.sql` narrows the four default broad tags to the owner's
-intended meanings, updating only descriptions that still match the original defaults.
-`migrations/0009_memory_captures.sql` separates accepted Markdown from published cards.
-Run all migrations with `vp run db:migrate` before starting the application. Runtime application
-code never creates or alters schema.
+The authoritative database is one local SQLite file, **not** the TanStack browser cache.
+[Drizzle tables](src/lib/server/db/schema.ts) describe the application and Better Auth schema.
+`drizzle/*/migration.sql` is the release history; `migrations/` is the frozen PostgreSQL
+fixture history for [import and cutover](COOLIFY.md#postgresql-cutover). Never run those
+PostgreSQL scripts against SQLite or use the v3 JSON export as a database backup.
 
-Each card stores its UUID, kind, title, Markdown body, canvas coordinates, tags, topics,
-archive flag, creation timestamp, and last content-edit timestamp. Moving, archiving, or restoring a
-card does not change its content-edit timestamp. Application reads return complete snapshots ordered
-by `created_at, id`; links are re-derived from the Markdown body.
+## Opening and changing the schema
 
-The `cards_changed` trigger publishes an empty payload only after a transaction commits. It is an
-invalidation signal: application processes re-read the table rather than treating notifications as
-card data or event history. The label catalog publishes on the same channel.
+Node 26's built-in `node:sqlite` uses WAL, foreign keys, FULL synchronous commits and a five-second
+busy timeout. SvelteKit initializes storage at runtime before serving or starting capture work.
+Better Auth uses its own native connection to keep asynchronous adapter transactions separate from
+the board. Build-time route analysis uses no board file. A separate SQLite exclusive lock on
+`<file>.lock` lasts for the process lifetime, not a long transaction on the board. The OS releases
+it on crash. Use one canonical path on a local disk; do not delete the lock to force a rollout.
+
+Change the schema, run `pnpm exec drizzle-kit generate --name <description>` and inspect the SQL
+and snapshots. Use `--custom` for data and report migrations. Commit the generated folder; never
+modify applied SQL or run schema push in production. Startup checks ordered migration names and
+hashes in `__drizzle_migrations`, refusing unrelated files, divergence or downgrades. Before
+applying pending files to an existing board, it writes and verifies a consistent `VACUUM INTO`
+backup. Migration or backup errors abort startup. See [recovery](COOLIFY.md#backups-and-restore).
+
+## Cards and vocabulary
+
+UUIDs are text. Board, queue and analytics timestamps are Unix milliseconds; the board API exposes
+UTC ISO strings. Auth dates are ISO text as required by Better Auth's SQLite adapter. Cards store
+kind, title, exact Markdown, coordinates, archive state and creation/content-edit times. Links
+are derived from Markdown. Moves, archive and restore do not change the edit time.
+
+`memory_labels` holds ID, name, kind and description. A unique normalized Unicode case key avoids
+SQLite's ASCII-only NOCASE. `card_labels` holds unique card/label pairs and ordered slots 0–199.
+Names and kinds are joined at read time. Writes deduplicate and resolve names against the current
+catalog and reject unknown selections. Rename, retype and deletion touch all assigned cards,
+including archived ones, in the same transaction. Description-only edits do not. Foreign keys
+cascade assignment deletion, never card deletion. Initial vocabulary is seeded once; imports
+replace it completely, including deletions.
+
+All board writes use short synchronous immediate transactions. Publication and MCP placement
+read current cards after taking the writer lock. Manual layout Apply compares reviewed active IDs
+and coordinates before changing anything. On commit the process invalidates both live queries.
+Each subscription registers before its first read; changes during a read or a slow yield coalesce.
+Reconnects read complete snapshots ordered by creation time and ID. There is no cross-process bus:
+do not run multiple servers or edit the database externally while serving.
 
 ## Saved captures
 
-Each `memory_captures` row starts with a validated pending payload: Markdown, supplied metadata,
-source/exploration context and a fallback point. The row also stores the capture time. The version-3
-export reads pending payloads in the same repeatable-read transaction as cards and labels. They never
-enter live snapshots. RLS and revocations restrict access.
+Save commits a `memory_captures` row before acknowledgement. The ID and SHA-256 digest of the parsed
+request (including UUID but excluding viewport) preserve PostgreSQL retry semantics. A matching
+retry succeeds even after edits. Permanent deletion clears the digest but retains the ID. Only
+pending payloads contain the Markdown, optional metadata, exploration origin and fallback point.
+The v3 export reads cards, vocabulary and public pending fields in one read transaction.
 
-The UUID primary key deduplicates concurrent inserts. PostgreSQL computes a SHA-256 digest of the
-normalized request (including the random UUID, excluding the viewport). The digest distinguishes a
-matching retry from a changed draft even after the card has been edited. Permanent deletion clears
-the digest but retains the UUID to prevent resurrection. No analytics secret is involved.
-
-A single committed `SKIP LOCKED` claim advances `next_attempt_at` by 90 seconds and increments
-`attempts`. Retry and publication require the same attempt number before its deadline. Enrichment
-runs outside the transaction. Publication takes the placement lock, resolves surviving label IDs under
-row locks and uses the current board. A single transaction inserts the card with the original Markdown
-and timestamp and clears the pending payload. The existing card trigger invalidates snapshots on commit.
-Failure rolls back both changes; the worker can reclaim a timed-out attempt. A pending payload with no
-next attempt needs manual repair.
-
-## Managed vocabulary
-
-`memory_labels` stores a UUID, case-insensitively unique name (1–40 characters), kind
-(`tag` or `topic`), and enrichment description (up to 1,000 characters). The initial migration
-seeds the default vocabulary and backfills custom labels, including archived-card assignments.
-Seeding runs only when the catalog is first created; subsequent migrations preserve edits/deletions.
-Description upgrades do not reclassify existing cards.
-
-Cards continue to use their existing string arrays. A before-write trigger validates labels,
-canonicalizes names, deduplicates assignments, and places each label in the array matching its
-current catalog kind. Unknown labels are rejected rather than silently discarded. Matching
-definitions are locked during card writes to protect against concurrent renames or deletions.
-
-Catalog rename/type changes cascade to assigned cards in the same transaction. Deleting a label
-removes its assignments while retaining the cards. Both operations update affected cards'
-content-edit timestamps; changing only a description does not. The catalog uses row-level security
-and revokes `PUBLIC` access; app remote functions require the approved session.
+One atomic claim increments attempts and sets a 90-second deadline. Enrichment runs outside the
+transaction. Retries and publication check both the attempt number and lease expiry. Publication
+re-reads saved input and surviving label IDs, computes a free position, consumes the pending payload
+and inserts one card with the original capture timestamp in one transaction. Failure rolls back
+both writes. An expired lease can be reclaimed. A pending payload with a null next attempt needs
+manual repair; it remains exportable. Only published cards enter live snapshots.
 
 ## Exploration analytics
 
-`analytics_ai_exploration_runs` records related-card and reflection operations: session, provider,
-model, outcome, latency, token usage, context/result counts, and a safe error category.
-`analytics_ai_exploration_events` records opening/closing, card inclusion/removal, draft selection,
-draft cancellation, and successful saves. Saves are recorded by the server only after card
-insertion succeeds, within the publication transaction; client telemetry cannot report a successful save. A saved card is counted
-once. Session/run IDs connect a reflection, its draft enrichment, and the eventual saved card.
+Enrichment attempts, historical reviews, exploration runs and events keep counts, identifiers,
+fingerprints, provider cost, timings, usage and safe outcomes, not provider payloads or private
+text. Fingerprint arrays are JSON; costs use SQLite REAL. Supplied titles are excluded from
+generated-title acceptance. A unique partial index limits `idea_saved` to once per card.
+Publication records it in a savepoint so telemetry failure does not lose the capture. Deleting a
+card nulls analytics references. Automated enrichment does not invent review records.
 
-Analytics retain counts and identifiers, without question text, card bodies, generated ideas, or
-provider error payloads. Both tables use row-level security and revoke `PUBLIC` access.
-Telemetry failures are logged without blocking the interaction.
-
-`analytics_ai_exploration_daily` summarizes operation outcomes, latency, and usage.
-`analytics_ai_exploration_funnel` summarizes each session's card additions, drafts, cancellations,
-and saves. Enrichment attempts record `title_source` and optional exploration session/run IDs;
-supplied titles are excluded from generated-title acceptance rates. Automated captures record
-enrichment attempts, never reviews or inferred user acceptance. Historical reviews remain intact.
+The `analytics_ai_enrichment_*` daily, failure, latency, usage, review and acceptance views and
+`analytics_ai_exploration_daily` / `analytics_ai_exploration_funnel` remain available. Days are UTC;
+the latency views use Node 26 SQLite's `percentile_cont` (some external SQLite shells omit it).
+The file, its WAL and backups are private. Instead of PostgreSQL grants and RLS, restrict the
+directory to the app account and protect access at the web and MCP boundaries.

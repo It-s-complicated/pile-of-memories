@@ -2,9 +2,10 @@
   "extends": "$app/tsconfig",
   "compilerOptions": {
     "strict": true,
+    "allowImportingTsExtensions": true,
     "types": ["node", "vite-plus/client", "$app/types"],
     "sourceMap": true
   },
   "exclude": ["build", "dist", ".svelte-kit"],
-  "include": ["src"]
+  "include": ["src", "scripts", "drizzle.config.ts"]
 }

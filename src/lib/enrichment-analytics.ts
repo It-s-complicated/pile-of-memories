@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { canonicalizeLabels } from "./labels";
+import { canonicalizeLabels } from "./labels.ts";
 
 export const ENRICHMENT_ERROR_CODES = [
   "configuration_missing",

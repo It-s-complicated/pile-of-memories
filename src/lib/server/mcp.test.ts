@@ -6,8 +6,6 @@ import type { LabelInput, ManagedLabel } from "#lib/labels.js";
 vi.mock("$app/env/private", () => ({
   ANALYTICS_FINGERPRINT_KEY: "test-analytics-fingerprint-key-at-least-32-chars",
   BETTER_AUTH_URL: "https://memories.example.test",
-  DATABASE_CONNECTION_STRING: "postgresql://test",
-  DATABASE_SSL: "false",
   OIDC_ISSUER: "https://auth.example.test",
   MCP_OAUTH_ISSUER: undefined,
   MCP_RESOURCE_URI: "https://memories.example.test/api/mcp",
@@ -652,9 +650,11 @@ describe("Pile of Memories MCP server", () => {
     expect(finalCard.topics).toEqual(["ai"]);
   });
 
-  it("maps Postgres 23503 FK errors on cards and 23505 duplicate errors on labels to actionable messages", async () => {
+  it("maps unknown labels on cards and duplicate names on labels to actionable messages", async () => {
     const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
-    insertCard.mockRejectedValueOnce(Object.assign(new Error("fk violation"), { code: "23503" }));
+    insertCard.mockRejectedValueOnce(
+      Object.assign(new Error("fk violation"), { code: "unknown_label" }),
+    );
 
     const fkRes = await rpcCall(
       handler,
@@ -674,7 +674,9 @@ describe("Pile of Memories MCP server", () => {
     expect(fkResult.content[0]?.text).toContain("list_labels");
     expect(fkResult.content[0]?.text).toContain("create_label");
 
-    createLabel.mockRejectedValueOnce(Object.assign(new Error("unique"), { code: "23505" }));
+    createLabel.mockRejectedValueOnce(
+      Object.assign(new Error("unique"), { code: "duplicate_label" }),
+    );
     const dupRes = await rpcCall(
       handler,
       {

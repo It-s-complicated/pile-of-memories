@@ -1,4 +1,4 @@
-import { DATABASE_CONNECTION_STRING } from "$app/env/private";
+import { DATABASE_PATH } from "$app/env/private";
 import type { Handle } from "@sveltejs/kit/hooks";
 import { setupServer, type SetupServer } from "msw/node";
 import { opencodeHandlers } from "./opencode.js";
@@ -16,11 +16,8 @@ const running = globalThis as { mockedServices?: SetupServer };
  */
 export function withMockedServices(handle: Handle): Handle {
   // A mock sign-in is always approved, so it must never reach a real board's database.
-  if (!new URL(DATABASE_CONNECTION_STRING).pathname.endsWith("_mock")) {
-    throw new Error(
-      "Mock mode only runs against a database whose name ends in _mock. " +
-        "Check that nothing in your shell or .env.mock.local overrides .env.mock.",
-    );
+  if (DATABASE_PATH !== ".data/mock.sqlite") {
+    throw new Error("Mock mode only runs against .data/mock.sqlite");
   }
 
   running.mockedServices?.close();

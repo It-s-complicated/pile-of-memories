@@ -94,7 +94,10 @@ it("validates and trims create and edit forms before writing to the database", a
 });
 
 it("returns field issues for duplicate names and recoverable issues for deleted labels", async () => {
-  database.createLabel.mockRejectedValue({ code: "23505", detail: "Private SQL details" });
+  database.createLabel.mockRejectedValue({
+    code: "duplicate_label",
+    detail: "Private SQL details",
+  });
   await expect(submitLabel(label)).rejects.toMatchObject({
     issues: [
       {

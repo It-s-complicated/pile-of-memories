@@ -25,7 +25,7 @@ function databaseUnavailable(): never {
 
 const databaseErrorSchema = z.object({ code: z.string() }).loose();
 function databaseFailure(caught: unknown): never {
-  if (databaseErrorSchema.safeParse(caught).data?.code === "23503") {
+  if (databaseErrorSchema.safeParse(caught).data?.code === "unknown_label") {
     error(
       409,
       "A selected tag or topic was renamed or deleted. Remove the old selection and choose its current name. Your text has been kept.",

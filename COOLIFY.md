@@ -1,168 +1,205 @@
 # Deploying on Coolify
 
-Pile of Memories runs on Coolify as two separate resources:
-
-- **Application (`compose.coolify.yaml`):** builds only the SvelteKit Node app from `Dockerfile`.
-- **PostgreSQL:** a separate Coolify standalone PostgreSQL resource with its own lifecycle and backups.
+One Node 26 service, one local persistent volume, one active process. **Do not push a preview
+or deploy this change until preview credentials and volume isolation have been checked.** Do not
+allow an automatic main deployment to race the first cutover.
 
 ## Application setup
 
-In Coolify, deploy this repository with:
+- Keep the existing **Dockerfile** build pack, root `/`, file `/Dockerfile`, runtime stage,
+  port 3000 and public HTTPS domain. Use the image's `node build` and Node health check.
+  `GET /` tests the signed-out page, not all writes. The optional `compose.coolify.yaml` is
+  not read by this build pack. Do not switch build packs during cutover.
+- Keep the proxy's public Host, trusted `PROTOCOL_HEADER=x-forwarded-proto`, unbuffered SSE and
+  long-lived requests. Do not expose the internal port directly. Remove the old PG network
+  connection and database variables after cutover. No database daemon, tunnel or migration job.
+- In Coolify Persistent Storage, mount the named volume at **/data**, not just the file: SQLite also needs adjacent
+  WAL, SHM and lock files and space for backups. Use a persistent local filesystem with working
+  locks and fsync, not NFS or a synced folder. The non-root Node user (UID/GID 1000) needs
+  read/write and directory traversal; verify a new volume inherits mode 0700 and ownership
+  or provision it explicitly. Keep at least a database copy plus migration and WAL headroom.
+- Production: `DATABASE_PATH=/data/memories.sqlite`, `DATABASE_PREVIEW=false` (set both explicitly for Dockerfile deployments).
+  A missing, zero-byte, untracked or divergent production file stops startup. Never enable preview
+  creation to fix this. For a deliberate **new** installation only, initialize a fresh file in
+  a private staging directory with the matching checkout and Node 26:
+  `node --input-type=module -e 'import {openDatabase} from "./src/lib/server/db/migrate.ts"; openDatabase(process.argv[1],true).close()' /secure/new.sqlite`.
+  Verify the destination is empty first. Existing boards must follow the import procedure.
+- Disable rolling overlap: stop the old container completely before starting the next (brief
+  downtime). No replicas, cluster mode or separate worker. A second process using the same path
+  fails the sidecar lock before migrating or serving. Stop it and retry after the first exits;
+  never unlink a live lock. Automatic migrations and consistent pre-upgrade backups happen
+  before the worker starts. On failure keep traffic off and inspect disk, ownership and history.
 
-- **Build strategy:** Docker Compose; repository root `/`; Compose location `/compose.coolify.yaml`.
-  Use normal Coolify-managed Compose, not raw mode. The `app` service builds the Dockerfile's
-  `runtime` stage; no application build arguments or secrets are needed.
-- **Internal port:** `3000` on service `app`; no public host-port mapping. Node listens on `0.0.0.0`.
-- **Network:** enable **Connect to predefined network** so `app` can reach the separate PostgreSQL
-  resource over its internal hostname.
-- **Domain:** set the `app` service's public HTTPS domain, routed to internal port `3000`.
-  `SERVICE_URL_APP_3000` links the generated URL to this service and port.
-- **Start command:** leave the image default (`node build`). No application volume is needed.
-- **Health check:** use the Dockerfile's built-in Node-based check. Dashboard HTTP checks need
-  curl/wget, which this image does not install. `GET /` checks the signed-out page, including
-  Better Auth's initial schema validation, not ongoing board-query/`LISTEN` readiness.
+### Runtime variables
 
-### Coolify-owned URLs and secrets
+For the Dockerfile deployment set `BETTER_AUTH_URL=${COOLIFY_URL}` (or the production HTTPS
+origin) and `MCP_RESOURCE_URI=${COOLIFY_URL}/api/mcp`. Keep the existing `BETTER_AUTH_SECRET`
+and `ANALYTICS_FINGERPRINT_KEY` stable, runtime-only and backed up separately. Rotating them breaks token decryption
+or historical fingerprint comparisons. Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and
+the single `APPROVED_OIDC_SUB` as in [Authentication](README.md#authentication). Register
+`<public origin>/api/auth/callback/pocket-id`. Keep MCP issuer, audience and scopes enforced;
+never enable the development bypass. Optional `OPENCODE_API_KEY` and `TYPESAFE_API_KEY` enable AI.
+Use resolved values, not literal Coolify placeholders, in standalone containers.
 
-Coolify discovers and manages these generated variables from `compose.coolify.yaml` and passes them
-to the application under its existing names:
+### Automatic PR previews
 
-- `SERVICE_URL_APP_3000` → `BETTER_AUTH_URL` (the public HTTPS origin, without an internal port or path).
-- `SERVICE_BASE64_64_APP` → `BETTER_AUTH_SECRET`.
-- `SERVICE_BASE64_64_ANALYTICS` → `ANALYTICS_FINGERPRINT_KEY` (a separate key).
+Keep automatic previews for trusted PRs. Verify fork restrictions and network isolation before
+pushing. Never let a preview mount production data or backups. Use explicit blank preview
+overrides with both build and runtime disabled for the PostgreSQL URLs, SSL flag and obsolete auth
+keys. Deleting a preview key can re-enable production fallback in Coolify. Keep all preview
+variables out of builds. Use independent auth and analytics secrets. The owner permits shared
+OpenCode and TypeSafe runtime keys **only for trusted previews**; untrusted PRs must not receive them.
 
-Keep `SERVICE_BASE64_64_APP` and `SERVICE_BASE64_64_ANALYTICS` stable once set: rotating the auth
-key breaks decryption of stored OAuth tokens, and rotating the analytics key changes fingerprints.
+Use `DATABASE_PREVIEW=true` and `DATABASE_PATH=/data/preview.sqlite` only for previews. In
+Coolify enable the PR suffix on the named volume mounted at `/data`. Do not use a host bind.
+Inspect the actual mounts after the first deployment: production and each PR must have different
+volume IDs, stable across redeploys of that PR. Confirm an empty first preview and persistent
+synthetic edits after restart. Remove only the PR volume after closure.
 
-Provision the remaining variables at **runtime only**, not build-time:
+Pocket ID can be deferred. With the disabled preview issuer, check the signed-out page,
+health and rejected private requests only. Never enable an auth bypass. To enable sign-in later,
+register `https://<preview-host>/api/auth/callback/pocket-id` on a dedicated test client. Set the
+preview issuer, client ID, secret and approved test subject, then redeploy only the preview.
+Verify signed-in behavior and persistence before relying on preview results.
 
-- `DATABASE_CONNECTION_STRING` and `DATABASE_LISTEN_CONNECTION_STRING` (both pointing at the
-  internal PostgreSQL URL for the non-superuser application role)
-- `DATABASE_SSL=false` for Coolify's TLS-free private network (keep `true` if TLS is enabled; never
-  send unencrypted connections over the public internet)
-- `APPROVED_OIDC_SUB`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (`OIDC_ISSUER` defaults to
-  `https://auth.homelab.einzelmensch.de` in `compose.coolify.yaml`)
-- `OPENCODE_API_KEY`, `TYPESAFE_API_KEY` for AI features. Missing credentials disable the
-  corresponding provider; saved captures still publish with fallback metadata.
+## PostgreSQL cutover
 
-Behind Coolify's trusted proxy, `compose.coolify.yaml` sets `PROTOCOL_HEADER=x-forwarded-proto`.
-The proxy must preserve the public `Host` header (or also set `HOST_HEADER=x-forwarded-host` if it
-rewrites `Host`). Never expose the Node port directly with trusted-header settings.
+One supervised maintenance window. Rehearse on disposable synthetic data first. The v3 JSON export
+omits receipts, leases, analytics and identities; it is **not** a backup or import source.
 
-The image builds without `.env`, production credentials, or database access using synthetic build
-values only. Startup rejects missing or invalid runtime variables. Do not put literal `$SERVICE_*`
-references in local `.env` or `docker run --env-file` files: Node and Docker do not expand them.
+1. Pause automatic production releases. Stop ingress (including MCP) and **all** old writers,
+   workers and development connections. Take a consistent full PostgreSQL backup, protect it
+   off-host and test restoration. An earlier online backup is a rehearsal copy, **not** the
+   cutover snapshot. Keep the old image, configuration and frozen database for rollback.
 
-For preview deployments, use an isolated database and add the preview's callback URL
-(`https://PREVIEW_DOMAIN/api/auth/callback/pocket-id`) to the Pocket ID client, or give previews a
-client of their own. Never point automated
-previews at the production database.
+   The existing Coolify PostgreSQL 18 job uses `pg_dumpall` (compressed SQL, not a custom
+   `pg_restore` archive). Check the execution message for storage-upload warnings even when
+   the status is success. Verify a downloaded off-host copy in a protected recovery environment.
+   The dump includes role credentials: never put it in a worktree, PR or build context.
+   Use an isolated, empty PostgreSQL 18 cluster with a **different** bootstrap superuser
+   not present in the dump. Restore only trusted archives; SQL runs as that superuser.
+   In Bash with the private archive path and isolated restore container set:
 
-### Direct Dockerfile alternative
+   ```sh
+   set -euo pipefail
+   gzip -t -- "$ARCHIVE"
+   gzip -dc -- "$ARCHIVE" | docker exec -i "$RESTORE_CONTAINER" \
+     psql -X -v ON_ERROR_STOP=1 -U restore_admin -d postgres
+   ```
 
-If deploying with `/Dockerfile` (stage `runtime`, port `3000`) instead of Compose, provision all
-required variables in `.env.example` at runtime, including `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`,
-`ANALYTICS_FINGERPRINT_KEY`, and `PROTOCOL_HEADER=x-forwarded-proto`.
+   Use a new disposable cluster after any error. Check the restored application database,
+   not the bootstrap user's default database. Never point these commands at the live server.
 
-## PostgreSQL setup and backups
+2. On the **approved isolated restore** check `SELECT to_regclass('public.memory_captures');`.
+   Use `0008` for the pre-#19 schema (no capture table) or `0009` when present. Do not infer this
+   from the Git branch or apply #19 to production just to migrate. Earlier schemas need separate
+   rehearsal on the restore. Check ownership and counts including archived cards, assignment
+   lengths, labels, identities, analytics and any pending/repair rows. Use the table owner so
+   RLS cannot hide data; the importer explicitly disables silent policy filtering.
+3. From the matching trusted checkout with Node 26 and full `pnpm install --frozen-lockfile`
+   dependencies, use a protected local staging directory on a filesystem supporting hard links.
+   Inject `IMPORT_POSTGRES_URL` privately for the restore only; don't source the app's `.env`,
+   put a password on the command line, expose PostgreSQL publicly or disable TLS verification.
+   The runtime image deliberately omits import tooling. For example:
 
-- Run PostgreSQL 15 or newer (analytics views use `security_invoker`) with a persistent volume and
-  public access disabled.
-- Use a dedicated non-superuser login role that owns the application database (for example
-  `memories_app`). Run schema migrations as that owner role, not as the bootstrap superuser:
-  RLS-enabled analytics and labels tables have no public policies and rely on table ownership.
-- Configure scheduled, encrypted **off-server** backups and retention in Coolify, and periodically
-  verify restores into a disposable database. A persistent volume or same-server backup is not
-  disaster recovery, and scheduled dumps do not provide point-in-time recovery.
-- Coolify can also restore a PostgreSQL archive via the database's **Import Backup** page. If a
-  restored database is owned by `postgres`, transfer ownership of the database and application
-  tables, views, and functions back to the non-superuser app role.
+   ```sh
+   umask 077
+   node scripts/import-postgres.ts 0009 /secure/stage/memories.sqlite
+   unset IMPORT_POSTGRES_URL
+   ```
 
-## Migrations before each release
+   The importer reads one read-only repeatable snapshot into memory, closes PostgreSQL, validates
+   columns, pending payloads, label references and counts, and builds a temporary SQLite file.
+   It verifies integrity and foreign keys, checkpoints and closes it before publishing without
+   overwrite. A version mismatch, ambiguous Unicode names, invalid data or existing target fails
+   closed. Investigate on a copy and rerun into a **new path**. Do not run two imports or start
+   a server on the staging path. Protect and clean any interrupted `.import-*` directories.
 
-Run migrations **from the new release image**, on the database's network, before routing traffic
-to that release:
+4. Compare the printed counts against the frozen source, including `card_labels` vs the sum of
+   tag/topic array lengths. Compare samples privately: IDs, Markdown bytes, ordered assignments,
+   archive state, positions, timestamps (millisecond precision), edited vocabulary, receipt
+   digests and queue state. Check analytics and the approved Pocket ID account-to-user mapping.
+   User and account IDs and encrypted tokens survive; keep the same auth secret and issuer.
+   **Sessions and verification challenges are intentionally omitted**: sign in again.
+   Do not run the worker on the sole staging copy during verification.
+5. With servers stopped, install the verified closed file into the correct persistent volume
+   as UID/GID 1000, mode 0600. Never overwrite an existing DB or mix it with stale WAL/SHM.
+   Compare checksums after transfer. Run the checks below. Start one service behind maintenance
+   access and verify sign-in, export and pending publication. Opening the service starts the
+   worker immediately; it may already write. Validate in a fresh browser profile, check two-tab
+   edits and MCP authorization, then reopen ingress and resume automatic releases.
+
+### Installing without shell access to the application host
+
+For Dockerfile deployments, the optional `cutover` build target can perform step 5 without
+transferring the file. Keep automatic releases paused, stop the old app first, take the
+final backups, restore separately and verify steps 1–4. Obtain the expected digest on that
+**closed, verified SQLite copy**, with the matching checkout:
 
 ```sh
-docker run --rm --network YOUR_COOLIFY_NETWORK \
-  --env-file /secure/path/memories.runtime.env \
-  YOUR_RELEASE_IMAGE node scripts/migrate.mjs
+node --input-type=module -e 'import {DatabaseSync} from "node:sqlite"; import {importDigest} from "./scripts/import-postgres.ts"; using db = new DatabaseSync(process.argv[1],{readOnly:true}); console.log(importDigest(db))' /secure/stage/memories.sqlite
 ```
 
-Use the actual image tag and destination network from Coolify's deployment details. The env file
-lives on the server outside the checkout, readable only by its owner, and needs the **resolved**
-`DATABASE_CONNECTION_STRING`. For `psql`, TLS is controlled by `sslmode` in that URL (or
-`PGSSLMODE`), **not** `DATABASE_SSL` — use `sslmode=disable` on a TLS-free private network.
+Set production runtime-only `CUTOVER_SNAPSHOT=0008:<digest>` (or `0009:<digest>`) and the
+production SQLite settings. Keep the existing internal `DATABASE_CONNECTION_STRING` available at
+runtime only. Never enable these migration settings in previews. Deploy the reviewed commit with
+Dockerfile target `cutover`. It reads the frozen source, checks every imported table against
+the restore digest and checks the owner link before publishing a fresh file. There is deliberately
+no web listener. Require the “SQLite cutover verified and installed” log and compare counts. On
+failure, do not launch the app. Clear the cutover setting and PostgreSQL connection variables,
+switch back to the `runtime` target and force a fresh build before opening traffic. Use Coolify's
+consistent container name setting to prevent overlapping releases. Keep the rollback image, secrets
+and original database available independently.
 
-Run one migration job at a time; the runner reapplies the idempotent SQL files in `migrations/` and
-has no migration lock or version ledger. Abort deployment if migrations fail. For future
-incompatible schema changes, use a maintenance window or expand/contract migrations.
+**Rollback:** stop SQLite immediately, preserve the complete new state and compare post-cutover
+writes, including background work. If no new writes must survive, restore the old configuration
+and image against the untouched frozen PostgreSQL database and resume only that service. Otherwise
+stay in maintenance and reconcile new changes explicitly first. There is no reverse replication;
+switching back blindly loses accepted captures. For later SQLite release rollback restore the
+pre-migration copy and matching previous image together, with the same write-loss precautions.
 
-### Capture worker
+## Backups and restore
 
-Keep at least one Node replica running. No extra service, scheduler or HTTP keep-alive is needed.
-Each process handles one capture at a time. A rolling restart can interrupt a provider call;
-a new worker can reclaim it after 90 seconds. Back up the entire database, including
-`memory_captures`. Do not point a development worker at the deployed database.
+Schedule `node scripts/backup.ts` in the running container (for example nightly and before changes).
+It uses the configured file and SQLite `VACUUM INTO` to include committed WAL data, checks the
+copy and prints the completed path under `/data/backups/`. Do **not** copy a live main file alone.
+Ship finished copies encrypted **off-host**; monitor failures, age and disk space. Arrange retention
+and pruning after confirmed upload (for example seven daily and four weekly plus release backups).
+Local copies are not disaster recovery and there is no point-in-time recovery.
 
-Check logs for failed enrichment, worker database failures or captures older than five minutes.
-For an overdue queue, check migrations, database permissions/connectivity and running replicas.
-Inspect only counts and timestamps, not private Markdown. Do not truncate the queue or reset live
-attempts. Provider failures fall back after at most three calls. A data or constraint error logs
-“Memory capture needs database repair” and clears `next_attempt_at`. These captures remain in
-exports and are counted separately from the backlog. Back up the database, investigate the reported
-error and fix the conflicting data before setting that pending row's `next_attempt_at` to `now()`.
+Regularly restore an off-host copy into a new private directory on an isolated host, with external
+calls blocked. On the closed copy run these checks with a SQLite shell or Node 26:
+
+```sql
+PRAGMA integrity_check;    -- one row: ok
+PRAGMA foreign_key_check;  -- no rows
+SELECT count(*), sum(archived) FROM cards;
+SELECT count(*) FROM memory_labels;
+SELECT count(*) FROM card_labels;
+SELECT name, hash FROM __drizzle_migrations ORDER BY id;
+```
+
+Compare counts and queue state with the backup record. Rehearse starting the matching release on a
+disposable copy with mocked services. A restore may revive sessions: clear `session` and
+`verification` on the stopped restore before admitting traffic. For actual recovery, stop all
+processes, retain the damaged volume intact, install the tested copy in a fresh volume, verify
+permissions, secrets, identity, migration history and worker recovery, then restore traffic.
+
+## Capture worker
+
+Each claim lasts 90 seconds; a provider has a 60-second deadline. After 5- and 20-second retries
+the worker publishes fallback metadata; missing credentials skip retries. A crash consumes the
+claimed attempt. Monitor errors and pending work older than five minutes without logging Markdown:
 
 ```sql
 SELECT count(next_attempt_at) AS pending,
-       min(captured_at) FILTER (WHERE next_attempt_at IS NOT NULL) AS oldest,
-       min(next_attempt_at) AS next_due,
+       datetime(min(captured_at) FILTER (WHERE next_attempt_at IS NOT NULL)/1000,'unixepoch') AS oldest,
+       datetime(min(next_attempt_at)/1000,'unixepoch') AS next_due,
        count(*) FILTER (WHERE next_attempt_at IS NULL) AS needs_repair
 FROM memory_captures WHERE pending IS NOT NULL;
 ```
 
-## Local development against the Coolify database
-
-For an intentionally shared board, local development can reach the Coolify PostgreSQL container
-through SSH without publishing a database port. Keep both local database URLs in the ignored `.env`,
-using the application role/password/database with host `127.0.0.1`, port `15432`, and
-`sslmode=disable`. Set `DATABASE_SSL=false` and `DATABASE_SSH_HOST=USER@YOUR_SERVER`. Preserve the
-local OAuth URL and credentials. Keep `.env` readable only by its owner.
-
-`vp run db:tunnel` listens only on loopback and carries each PostgreSQL connection over SSH.
-Run it in a separate terminal before `vp run db:migrate` or `vp dev`, and restart it after reboot.
-SSH host-key checking and noninteractive authentication stay enabled; verify the server key through
-a trusted channel before adding it to your known hosts.
-
-The SSH account/key must have a **forced command limited to the database stream**, rather than a
-shell. On the Coolify host, an administrator can append this restricted entry to the account's
-`authorized_keys`, using the developer's public key and the actual database container name:
-
-```text
-restrict,command="exec docker exec -i YOUR_DATABASE_CONTAINER nc 127.0.0.1 5432" ssh-ed25519 YOUR_PUBLIC_KEY memories-local-db-only
-```
-
-This also works when `AllowTcpForwarding` is disabled. Confirm `nc` exists in that container first.
-The command resolves the container by name on every connection, so changing Docker IPs does not
-break access. Remove that authorized-key entry to revoke access. Never copy Coolify's private SSH
-key to a workstation. The script is intended only for a key with this forced command.
-
-Local writes and migrations affect the deployed board when connected to it. **Never run
-`DATABASE_INTEGRATION_TEST=1` against the live board** — it truncates cards and modifies labels.
-Use a disposable database (or `vp run db:mock`) for integration tests and schema experiments.
-
-## Verification checklist
-
-- Sign in as the approved Pocket ID account; confirm other accounts cannot open the board.
-- Create, edit, move, and archive a temporary card, and edit a label; confirm state after reload
-  (including in a fresh browser profile so browser cache cannot mask database issues).
-- Open two tabs: edits in one must update the other without reload, including after staying open
-  beyond 60 seconds.
-- Restart or redeploy the app: live updates should recover automatically and an accepted capture
-  should publish once even with its originating tab closed.
-- Verify AI title/label enrichment and exploration separately.
-
-References: [Coolify Dockerfile deployments](https://coolify.io/docs/applications/builds/dockerfile),
-[Compose generated values](https://coolify.io/docs/applications/builds/docker-compose#generated-stack-values),
-[health checks](https://coolify.io/docs/applications/configuration/health-checks), and
-[SvelteKit Node proxy settings](https://svelte.dev/docs/kit/adapter-node#Environment-variables).
+For backlog check the running process, disk space and permissions. Do not reset active leases.
+“Memory capture needs database repair” means the pending text remains exportable but is not
+retried. Stop the service and back up first; investigate and correct the conflict, then set only
+that pending row's `next_attempt_at` to `unixepoch()*1000` before restarting.

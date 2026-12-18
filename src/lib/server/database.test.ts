@@ -1,75 +1,63 @@
-import { expect, it, vi } from "vite-plus/test";
+import { mkdtempSync, readdirSync, rmSync, mkdirSync, writeFileSync, cpSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "vite-plus/test";
+import { backupDatabase, openDatabase } from "./db/migrate";
 
-const poolQuery = vi.hoisted(() => vi.fn());
-vi.mock("pg", () => ({
-  Pool: class {
-    query = poolQuery;
-    on() {}
-  },
-}));
-vi.mock("$app/env/private", () => ({ DATABASE_CONNECTION_STRING: "test", DATABASE_SSL: "true" }));
-
-import { findCard, updateLabel, deleteLabel } from "./database";
-
-it("retries the whole label edit after a deadlock before reading its saved result", async () => {
-  poolQuery.mockReset();
-  const label = {
-    id: "00000000-0000-4000-8000-000000000001",
-    name: "Renamed",
-    kind: "topic" as const,
-    description: "Updated definition",
-    usageCount: 1,
-  };
-  poolQuery
-    .mockRejectedValueOnce({ code: "40P01" })
-    .mockResolvedValueOnce({ rows: [], rowCount: 1 })
-    .mockResolvedValueOnce({ rows: [label] });
-
-  await expect(updateLabel(label.id, label)).resolves.toEqual(label);
-});
-
-it("retries a deadlocked label deletion", async () => {
-  poolQuery.mockReset();
-  poolQuery
-    .mockRejectedValueOnce({ code: "40P01" })
-    .mockResolvedValueOnce({ rows: [], rowCount: 1 });
-  await expect(deleteLabel("00000000-0000-4000-8000-000000000001")).resolves.toBe(true);
-});
-
-it.each([
-  [{ code: "40P01" }, 3],
-  [{ code: "23505" }, 1],
-  [{ code: "23503" }, 1],
-  [new Error("Connection lost"), 1],
-])("bounds retries and preserves database failures (%j)", async (error, attempts) => {
-  poolQuery.mockReset();
-  poolQuery.mockRejectedValue(error);
-  await expect(deleteLabel("00000000-0000-4000-8000-000000000001")).rejects.toBe(error);
-  expect(poolQuery).toHaveBeenCalledTimes(attempts);
-});
-
-it("finds a single card by id", async () => {
-  poolQuery.mockReset();
-  const id = "00000000-0000-4000-8000-000000000001";
-  const row = {
-    id,
-    kind: "memory" as const,
-    title: "Single lookup",
-    body: "Body",
-    x: 10,
-    y: 20,
-    tags: ["Project"],
-    topics: ["AI"],
-    archived: false,
-    created_at: new Date("2026-01-01T00:00:00.000Z"),
-    updated_at: new Date("2026-01-01T00:00:00.000Z"),
-  };
-  poolQuery.mockResolvedValueOnce({ rows: [row] }).mockResolvedValueOnce({ rows: [] });
-
-  await expect(findCard(id)).resolves.toMatchObject({
-    id,
-    title: "Single lookup",
-    position: { x: 10, y: 20 },
+it("restores committed WAL data without uncommitted changes from a running board", ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), "memories-test-"));
+  const path = join(folder, "board.sqlite");
+  const board = openDatabase(path, true);
+  onTestFinished(() => {
+    board.close();
+    rmSync(folder, { recursive: true });
   });
-  await expect(findCard(id)).resolves.toBeNull();
+  board.db.$client.exec(
+    "DELETE FROM memory_labels WHERE name='Vue'; BEGIN; DELETE FROM memory_labels WHERE name='CSS'",
+  );
+  using reader = new DatabaseSync(path, { readOnly: true });
+  const copy = backupDatabase(reader, path, "scheduled");
+  board.db.$client.exec("ROLLBACK");
+  const restored = openDatabase(copy);
+  try {
+    expect(
+      restored.db.$client
+        .prepare("SELECT name FROM memory_labels WHERE name IN ('Vue','CSS')")
+        .all(),
+    ).toEqual([{ name: "CSS" }]);
+  } finally {
+    restored.close();
+  }
+});
+
+it("refuses a missing production board, excludes overlapping servers and backs up only before upgrades", ({
+  onTestFinished,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), "memories-test-"));
+  onTestFinished(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, "board.sqlite");
+  expect(() => openDatabase(path)).toThrow("Missing board");
+  const board = openDatabase(path, true);
+  board.db.$client.exec("DELETE FROM memory_labels WHERE name='Vue'");
+  expect(() => openDatabase(path)).toThrow();
+  board.close();
+  openDatabase(path).close();
+  expect(readdirSync(folder)).not.toContain("backups");
+  const migrations = join(folder, "drizzle");
+  cpSync("drizzle", migrations, { recursive: true });
+  const future = join(migrations, "20990101000000_next");
+  mkdirSync(future);
+  writeFileSync(join(future, "migration.sql"), "DELETE FROM memory_labels;");
+  const upgraded = openDatabase(path, false, migrations);
+  expect(upgraded.db.$client.prepare("SELECT name FROM memory_labels").get()).toBeUndefined();
+  upgraded.close();
+  expect(() => openDatabase(path)).toThrow("divergent");
+  const backups = join(folder, "backups");
+  expect(readdirSync(backups)).toHaveLength(1);
+  using restored = new DatabaseSync(join(backups, readdirSync(backups)[0]));
+  expect(restored.prepare("SELECT name FROM memory_labels WHERE name='Vue'").get()).toBeUndefined();
+  expect(restored.prepare("SELECT name FROM memory_labels WHERE name='CSS'").get()).toBeDefined();
 });

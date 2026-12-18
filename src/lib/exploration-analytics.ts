@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { enrichmentErrorCodeSchema, enrichmentUsageSchema } from "./enrichment-analytics";
+import { enrichmentErrorCodeSchema, enrichmentUsageSchema } from "./enrichment-analytics.ts";
 
 export const explorationOriginSchema = z
   .object({

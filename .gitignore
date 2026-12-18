@@ -3,10 +3,15 @@ node_modules
 build
 dist
 .data
+*.sqlite*
+*.db*
 .output
 .netlify
 docs
 .env
+.env.*
+!.env.mock
+!.env.example
 .agents/skills/*
 !.agents/skills/board-review/
 

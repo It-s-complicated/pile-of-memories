@@ -10,9 +10,9 @@ Core loop:
 - enrich saved Markdown in the background with an editable title, card type and labels
 - read Markdown cards and edit their title, text, tags, and derived links in one dialog
 
-Memory cards are Svelte Flow nodes persisted in PostgreSQL. TanStack DB keeps a reactive client
+Memory cards are Svelte Flow nodes persisted in SQLite on the Node server. TanStack DB keeps a reactive client
 collection backed by SQLite in the browser's origin-private file system (OPFS). SvelteKit
-`query.live` streams complete, authoritative snapshots after PostgreSQL `LISTEN/NOTIFY` invalidations.
+`query.live` streams complete, authoritative snapshots after in-process post-commit invalidations.
 
 The guided creation and placement idea is captured in [GUIDED_MEMORY_PLACEMENT.md](GUIDED_MEMORY_PLACEMENT.md).
 The database schema is described in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
@@ -21,7 +21,7 @@ New cards are classified as **Memory** (a personal recollection), **Idea** (some
 create), or **Note** (reference information, reminders, or tasks). TypeSafe selects the type in
 the same request as tag suggestions. Edit the finished card to change any of these fields.
 
-**Save** commits the original Markdown to PostgreSQL before closing capture with “Memory saved”.
+**Save** commits the original Markdown to server SQLite before closing capture with “Memory saved”.
 If saving fails the draft stays open. There is no review step. A background worker enriches the
 memory and places only that card, even if the app is closed. Missing credentials or repeated provider
 failures yield an editable Memory with a title from its text; supplied titles and types take priority.
@@ -37,7 +37,7 @@ vocabularies, even when the board is filtered.
 The version-3 export retains managed label IDs, types, and enrichment descriptions, including unused
 labels. It adds `pendingMemories` for committed captures not yet on the board, including their UUID,
 Markdown, timestamp and any supplied metadata/source IDs, without internal queue or analytics fields.
-The download reads PostgreSQL and requires the approved session and a working connection.
+The download reads server SQLite and requires the approved session and a working connection.
 Save edits and apply layout previews before exporting.
 
 Browser preferences (viewport, browse/arrange mode, and list settings), unsaved drafts,
@@ -46,27 +46,19 @@ there is no import/restore flow yet.
 
 ## Development
 
-Database migrations require the PostgreSQL command-line client (`psql`) on your PATH.
-On Debian/Ubuntu, install it with `sudo apt-get install postgresql-client`.
-The production image already includes it.
+Use Node 26, pnpm and the repository's Vite+. No database daemon, tunnel or manual
+migration step is needed. For a synthetic board use [Mock mode](#mock-mode). For a real local
+sign-in, configure the variables in [.env.example](.env.example) in a private `.env`:
 
 ```sh
 vp install
-DATABASE_CONNECTION_STRING='postgresql://…' vp run db:migrate
-vp dev
+pnpm exec vp dev
 ```
 
-Set `DATABASE_CONNECTION_STRING` in `.env`. If it uses transaction pooling, set
-`DATABASE_LISTEN_CONNECTION_STRING` to a session-mode URL for live updates. Set `DATABASE_SSL=false`
-when a local PostgreSQL server does not serve TLS. Set `OPENCODE_API_KEY` to an OpenCode Console
-(Zen) service-account key for pay-as-you-go title suggestions, and set `TYPESAFE_API_KEY` for card
-classification and label suggestions through TypeSafe.
-
-To use a private Coolify database locally, configure the restricted SSH connection described in
-[COOLIFY.md — Local development](COOLIFY.md#local-development-against-the-coolify-database).
-Run `vp run db:tunnel` in a separate terminal before `vp dev`. Local changes then affect the same
-board as the deployed app. Keep database integration tests pointed at a disposable database.
-
+Set `DATABASE_PATH=.data/memories.sqlite` relative to the worktree root. Dev creates a new file
+if needed and applies pending migrations at startup. Never share a file across worktrees.
+See [Authentication](#authentication) for Pocket ID. Set `OPENCODE_API_KEY` to an OpenCode Console
+(Zen) service-account key and `TYPESAFE_API_KEY` for classification and label suggestions.
 Title generation uses the Responses API at `https://opencode.ai/inference/openai/v1/responses`.
 
 Svelte Inspector is enabled during `vp dev`. Hold **Alt+X** and hover over an element to see its
@@ -78,8 +70,7 @@ inspector is excluded from production builds.
 To run the app without accounts, API keys or network access:
 
 ```sh
-vp run db:mock   # disposable local PostgreSQL in Docker or Podman; leave it running
-vp run dev:mock  # in a second terminal
+pnpm exec vp run dev:mock
 ```
 
 `dev:mock` loads [.env.mock](.env.mock) and starts [MSW](https://mswjs.io) inside the dev server.
@@ -93,9 +84,8 @@ leaving the machine.
   first of memory, idea or note that the text mentions, otherwise note. Cards are related when
   they share at least two words of six or more letters.
 
-PostgreSQL is not HTTP, so MSW cannot replace it. `db:mock` starts an empty database on port 54329
-with every migration applied, and deletes it when stopped. Mock mode refuses to start against a
-database whose name does not end in `_mock`, so a mock sign-in cannot reach a real board.
+Mock mode requires `DATABASE_PATH=.data/mock.sqlite`. It persists between runs. To reset it,
+stop the dev server and remove only that file and its `-wal`, `-shm` and `.lock` siblings.
 
 The mocks live in `src/mocks`, and `src/hooks.server.ts` holds the only switch. The rest of the app
 is unaware of them and production builds contain none of their code. `src/mocks/mocks.test.ts` runs
@@ -138,16 +128,14 @@ Only labels with a probability above 0.6 are suggested. Title generation uses lo
 The default broad tags distinguish personal **Project** work (mainly software), **Job** matters
 (employment and work as a software engineer), **Web development** (websites and web apps in any
 context), and **Personal development** (deliberate self-improvement in life or at work).
-Migration 0008 applies these descriptions to unchanged defaults; custom definitions are preserved.
+Fresh databases seed these definitions once. Imports preserve the complete source vocabulary.
 
 Card editing has separate tag and topic selectors. New labels are created in the
 manager, not implicitly by typing into a card. Names are unique across both types, ignoring case.
 Renaming or changing a label's type updates assignments on all cards, including archived cards.
 Deleting a label requires confirmation and removes only its assignments, never the cards.
 
-Migration 0006 seeds the default vocabulary and preserves custom labels already assigned to cards;
-rerunning it does not overwrite edited definitions or resurrect deleted defaults. Label changes
-refresh both labels and card snapshots through the existing PostgreSQL notification stream.
+Label changes refresh both labels and card snapshots after commit.
 
 ## Authentication
 
@@ -179,8 +167,7 @@ and closes the board in other open tabs. Cached cards are private data stored on
 ## Browser cache
 
 On repeat visits, cached cards and the saved viewport appear while the server snapshot loads. The
-server reads the first snapshot before opening its PostgreSQL listener, then reads again after
-subscribing to cover changes in between. Server snapshots reconcile edits and deletions into the
+server subscribes before the initial read, including on reconnect. Server snapshots reconcile edits and deletions into the
 local collection; successful edits also update it immediately. Captures are never inserted
 optimistically. Only the finished card enters the cache through live sync.
 
@@ -193,7 +180,7 @@ SQLite runs in a bundled worker with a separate WASM asset; Vite emits both for 
 HTTPS (or localhost) is required. The unused PowerSync extension download in
 `@journeyapps/wa-sqlite`'s install script is deliberately disabled. Bump
 `schemaVersion` in `src/lib/card-collection.ts` when the cached card shape changes to reset and
-refresh the local replica. Browser storage can be evicted; PostgreSQL remains the source of truth.
+refresh the local replica. Browser storage can be evicted; the server file remains the source of truth.
 
 ## Deployment
 
@@ -232,12 +219,12 @@ opening the app, authenticating, and saving memories still require a connection.
 speeds up card loading after authentication.
 
 The Node server starts one capture worker per process at runtime, not during the build. It polls
-PostgreSQL for committed work. Each provider attempt has a 60-second deadline; failures retry after
+SQLite for committed work. Each provider attempt has a 60-second deadline; failures retry after
 5 and 20 seconds, then publish fallback metadata. Missing credentials go directly to fallback.
 See [Coolify operations](COOLIFY.md#capture-worker) for restart and monitoring guidance.
 
 Live queries require the Node adapter and a persistent runtime: each open tab holds an unbuffered
-`text/event-stream` response and a dedicated Postgres.js listener. SvelteKit sets
+`text/event-stream` response and an in-process subscription. SvelteKit sets
 `Cache-Control: no-store`, sends a keep-alive comment every 30 seconds, and owns client connection
 sharing and stream cancellation. The client restarts a stream that ended cleanly, such as one cut by
 a server restart.
@@ -248,31 +235,23 @@ a server restart.
 `vp run start`). `PORT` defaults to 3000, `BETTER_AUTH_URL` must match the public origin, and the
 Pocket ID callback stays `<BETTER_AUTH_URL>/api/auth/callback/pocket-id`.
 
-The included `Dockerfile` builds without production secrets and installs `psql` for migrations.
-On Coolify, use the app-only `compose.coolify.yaml` to map Coolify's generated service URL and
-secrets to the application's environment variables. PostgreSQL stays a separate Coolify resource.
-Provision the remaining configuration at **runtime only**. Direct Dockerfile deployment is also
-supported using the variables in `.env.example` (`DATABASE_SSL` is optional and defaults to
-`true`). Point both `DATABASE_CONNECTION_STRING` and `DATABASE_LISTEN_CONNECTION_STRING` at the
-direct (session-mode) database URL. Set `DATABASE_SSL=false` when the database does not serve TLS,
-as on Coolify's private network.
+The included `Dockerfile` runs as the non-root Node user. Mount a writable local volume at
+`/data`, use one process, and stop the old release first. A production start requires an
+existing migrated file. Use [COOLIFY.md](COOLIFY.md) for the initial PostgreSQL import,
+preview isolation, migration safeguards, off-host backups and recovery. The health check
+uses Node, not curl. Keep proxy buffering off and preserve the public Host header.
 
-The image includes a Node-based health check; curl/wget are not installed. Behind the trusted Coolify
-proxy, set `PROTOCOL_HEADER=x-forwarded-proto` and preserve the public Host header.
-
-See [COOLIFY.md](COOLIFY.md) for the Coolify deployment setup, release-image migration command,
-backup guidance, and local SSH tunnel access. Backups are yours to arrange; a self-hosted Postgres
-has no point-in-time recovery unless you configure it.
-
-Run the database integration check **only against a disposable test database**. It truncates cards
-and the capture table, and changes labels. Use a database name ending in `_test`.
-Use the mock environment for unrelated settings, never production credentials:
+### Verification
 
 ```sh
 set -a; source .env.mock; set +a
-DATABASE_INTEGRATION_TEST=1 \
-DATABASE_SSL=false \
-DATABASE_CONNECTION_STRING='postgresql://…/memories_test' \
-DATABASE_LISTEN_CONNECTION_STRING='postgresql://…/memories_test' \
-vp test src/lib/server/database.integration.test.ts
+pnpm exec vp check
+pnpm exec vp run svelte-check
+pnpm exec vp test run
+pnpm exec vp build
 ```
+
+The SQLite tests create temporary databases. To exercise the one-time importer too, run a
+**fresh disposable** PostgreSQL 18 Alpine container as in [.github/workflows/container.yml](.github/workflows/container.yml).
+Set `IMPORT_TEST_PORT` to its loopback port for one test run. The test only uses the fixed
+fixture credentials and empty `memories_import_test` database, not the application's environment.

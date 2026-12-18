@@ -17,15 +17,19 @@ RUN ANALYTICS_FINGERPRINT_KEY=build-only-analytics-key-not-a-secret \
 	APPROVED_OIDC_SUB=build-only \
 	BETTER_AUTH_SECRET=build-only-authentication-key-not-a-secret \
 	BETTER_AUTH_URL=http://localhost:3000 \
-	DATABASE_CONNECTION_STRING=postgresql://build:build@127.0.0.1:5432/build \
-	DATABASE_LISTEN_CONNECTION_STRING=postgresql://build:build@127.0.0.1:5432/build \
-	DATABASE_SSL=false \
+	DATABASE_PATH=/build-only.sqlite \
 	OIDC_CLIENT_ID=build-only \
 	OIDC_CLIENT_SECRET=build-only \
 	OIDC_ISSUER=https://build-only.invalid \
 	OPENCODE_API_KEY=build-only \
 	TYPESAFE_API_KEY=build-only \
 	pnpm build
+
+# Explicit maintenance target only. No listener, worker or access from previews.
+FROM build AS cutover
+RUN install -d -o node -g node -m 0700 /data
+USER node
+CMD ["sh", "-c", "node scripts/cutover.ts && exec sleep infinity"]
 
 # The server bundle only imports the runtime dependencies, so keep the image free of tooling.
 FROM node:${NODE_VERSION}-bookworm-slim AS prod-deps
@@ -39,11 +43,8 @@ RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
 
-# psql is required by scripts/migrate.mjs.
-RUN apt-get update \
-	&& apt-get install --yes --no-install-recommends postgresql-client \
-	&& rm -rf /var/lib/apt/lists/*
-
+# A new named volume inherits the mount point's ownership.
+RUN install -d -o node -g node -m 0700 /data
 WORKDIR /app
 ENV NODE_ENV=production \
 	HOST=0.0.0.0 \
@@ -52,8 +53,9 @@ ENV NODE_ENV=production \
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/build ./build
 COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/scripts ./scripts
-COPY --from=build /app/migrations ./migrations
+COPY --from=build /app/scripts/backup.ts ./scripts/backup.ts
+COPY --from=build /app/src/lib/server/db/migrate.ts ./src/lib/server/db/migrate.ts
+COPY --from=build /app/drizzle ./drizzle
 
 USER node
 EXPOSE 3000

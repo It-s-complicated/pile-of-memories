@@ -1,7 +1,5 @@
-import { DATABASE_CONNECTION_STRING } from "$app/env/private";
-import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
-import * as z from "zod";
-import { databaseSslConfig } from "./database-options.js";
+import { and, isNull, count, eq, inArray, isNotNull } from "drizzle-orm";
+import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import {
   cardChangesSchema,
   cardInputSchema,
@@ -10,546 +8,357 @@ import {
   type CardInput,
   type CardPositionUpdate,
 } from "../card";
-import {
-  type EnrichmentAttemptFailed,
-  type EnrichmentAttemptStarted,
-  type EnrichmentAttemptSucceeded,
+import type {
+  EnrichmentAttemptFailed,
+  EnrichmentAttemptStarted,
+  EnrichmentAttemptSucceeded,
 } from "../enrichment-analytics";
-import { parseMarkdown } from "../markdown";
 import type {
   CompletedExplorationRun,
   ExplorationEvent,
   ExplorationRun,
 } from "../exploration-analytics";
-import { managedLabelSchema, type LabelInput, type ManagedLabel } from "../labels";
+import type { LabelInput, ManagedLabel } from "../labels";
+import { parseMarkdown } from "../markdown";
+import { boardChanged } from "./card-changes";
+import { getDb } from "./db/client";
+import { labelKey } from "./db/label-key";
+import { assignments, attempts, captures, cards, events, labels, runs } from "./db/schema";
 
-type Queryable = {
-  query<R extends QueryResultRow = QueryResultRow>(
-    text: string,
-    values?: unknown[],
-  ): Promise<QueryResult<R>>;
+// All board writers take the SQLite writer lock before reading placement,
+// assignments or reviewed positions. No await (or provider call) inside.
+export const writeBoard: NodeSQLiteDatabase["transaction"] = (work) => {
+  const result = getDb().transaction(work, { behavior: "immediate" });
+  if (result !== null && result !== false) boardChanged();
+  return result;
 };
 
-let pool: Pool | undefined;
-
-export function getPool(): Pool {
-  if (!DATABASE_CONNECTION_STRING) {
-    throw new Error("DATABASE_CONNECTION_STRING is not set");
-  }
-  if (!pool) {
-    pool = new Pool({
-      connectionString: DATABASE_CONNECTION_STRING,
-      ssl: databaseSslConfig,
-    });
-    pool.on("error", (error) => {
-      console.error("Unexpected PostgreSQL pool error", error);
-    });
-  }
-  return pool;
-}
-
-async function withTransaction<T>(
-  work: (client: PoolClient) => Promise<T>,
-  beginSql = "BEGIN",
-): Promise<T> {
-  const client = await getPool().connect();
-  try {
-    await client.query(beginSql);
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
-const databaseErrorSchema = z.object({ code: z.string() }).loose();
-
-async function withDeadlockRetry<T>(write: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await write();
-    } catch (error) {
-      if (attempt >= 2 || databaseErrorSchema.safeParse(error).data?.code !== "40P01") throw error;
-      // PostgreSQL rolled back the entire write, including its label-assignment triggers.
-      await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+export function readCards(db: NodeSQLiteDatabase, ids?: string[]): Card[] {
+  const rows = db
+    .select({ card: cards, name: labels.name, kind: labels.kind })
+    .from(cards)
+    .leftJoin(assignments, eq(assignments.cardId, cards.id))
+    .leftJoin(labels, eq(assignments.labelId, labels.id))
+    .where(ids && inArray(cards.id, ids))
+    .orderBy(cards.createdAt, cards.id, assignments.ordinal)
+    .all();
+  const result = new Map<string, Card>();
+  for (const { card: row, name, kind } of rows) {
+    let card = result.get(row.id);
+    if (!card) {
+      const { x, y, createdAt, updatedAt, ...content } = row;
+      card = {
+        ...content,
+        position: { x, y },
+        tags: [],
+        topics: [],
+        links: parseMarkdown(row.body).links,
+        createdAt: new Date(createdAt).toISOString(),
+        updatedAt: new Date(updatedAt).toISOString(),
+      };
+      result.set(row.id, card);
     }
+    if (name && kind) card[kind === "tag" ? "tags" : "topics"].push(name);
   }
+  return [...result.values()];
 }
 
-type CardRow = {
-  id: string;
-  kind: Card["kind"];
-  title: string;
-  body: string;
-  x: number;
-  y: number;
-  tags: string[];
-  topics: string[];
-  archived: boolean;
-  created_at: Date;
-  updated_at: Date;
-};
-
-function toCard(row: CardRow): Card {
-  return {
-    id: row.id,
-    kind: row.kind,
-    title: row.title,
-    body: row.body,
-    position: { x: row.x, y: row.y },
-    tags: row.tags,
-    topics: row.topics,
-    links: parseMarkdown(row.body).links,
-    archived: row.archived,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-  };
+export async function findCard(id: string) {
+  return readCards(getDb(), [id])[0] ?? null;
+}
+export async function listCards() {
+  return readCards(getDb());
 }
 
-export async function findCard(id: string, db: Queryable = getPool()): Promise<Card | null> {
-  const { rows } = await db.query<CardRow>("SELECT * FROM cards WHERE id = $1", [id]);
-  const [row] = rows;
-  return row ? toCard(row) : null;
+function readLabels(db: NodeSQLiteDatabase): ManagedLabel[] {
+  return db
+    .select({
+      id: labels.id,
+      name: labels.name,
+      kind: labels.kind,
+      description: labels.description,
+      usageCount: count(assignments.cardId),
+    })
+    .from(labels)
+    .leftJoin(assignments, eq(labels.id, assignments.labelId))
+    .groupBy(labels.id)
+    .orderBy(labels.nameKey, labels.id)
+    .all();
 }
-
-export async function listCards(db: Queryable = getPool()): Promise<Card[]> {
-  const { rows } = await db.query<CardRow>("SELECT * FROM cards ORDER BY created_at, id");
-  return rows.map(toCard);
-}
-
-export async function listLabels(db: Queryable = getPool()): Promise<ManagedLabel[]> {
-  const { rows } = await db.query(
-    `SELECT label.*,
-      (SELECT count(*)::integer FROM cards WHERE label.name = ANY(tags || topics)) AS "usageCount"
-    FROM memory_labels label ORDER BY lower(label.name), label.id`,
-  );
-  return managedLabelSchema.array().parse(rows);
+export async function listLabels() {
+  return readLabels(getDb());
 }
 
 export async function getBoardSnapshot() {
-  return withTransaction(
-    async (client) => ({
-      memories: await listCards(client),
-      vocabulary: await listLabels(client),
-      pendingMemories: (
-        await client.query(
-          `SELECT id, pending->>'body' AS body, captured_at AS "createdAt",
-          pending->>'title' AS title, pending->>'kind' AS kind, pending->'sourceIds' AS "sourceIds"
-         FROM memory_captures WHERE pending IS NOT NULL ORDER BY captured_at, id`,
-        )
-      ).rows,
-    }),
-    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
-  );
+  return getDb().transaction((tx) => ({
+    memories: readCards(tx),
+    vocabulary: readLabels(tx),
+    pendingMemories: tx
+      .select()
+      .from(captures)
+      .where(isNotNull(captures.pending))
+      .orderBy(captures.capturedAt, captures.id)
+      .all()
+      .map(({ id, pending, capturedAt }) => ({
+        id,
+        body: pending!.body,
+        createdAt: new Date(capturedAt),
+        title: pending!.title ?? null,
+        kind: pending!.kind ?? null,
+        sourceIds: pending!.sourceIds ?? null,
+      })),
+  }));
+}
+
+function touchAssigned(db: NodeSQLiteDatabase, id: string) {
+  db.update(cards)
+    .set({ updatedAt: Date.now() })
+    .where(
+      inArray(
+        cards.id,
+        db.select({ id: assignments.cardId }).from(assignments).where(eq(assignments.labelId, id)),
+      ),
+    )
+    .run();
+}
+
+function labelValues(db: NodeSQLiteDatabase, label: LabelInput, id?: string) {
+  const nameKey = labelKey(label.name);
+  const existing = db.select().from(labels).where(eq(labels.nameKey, nameKey)).get();
+  if (existing && existing.id !== id)
+    throw Object.assign(new Error("Duplicate label"), { code: "duplicate_label" });
+  return { ...label, nameKey };
 }
 
 export async function createLabel(label: LabelInput): Promise<ManagedLabel> {
-  const { rows } = await getPool().query(
-    `INSERT INTO memory_labels (name, kind, description)
-    VALUES ($1, $2, $3)
-    RETURNING *, 0 AS "usageCount"`,
-    [label.name, label.kind, label.description],
-  );
-  return managedLabelSchema.parse(rows[0]);
+  return writeBoard((tx) => {
+    const id = crypto.randomUUID();
+    tx.insert(labels)
+      .values({ id, ...labelValues(tx, label) })
+      .run();
+    return { id, ...label, usageCount: 0 };
+  });
 }
-
-export async function updateLabel(id: string, label: LabelInput): Promise<ManagedLabel | null> {
-  const db = getPool();
-  const result = await withDeadlockRetry(() =>
-    db.query(`UPDATE memory_labels SET name = $1, kind = $2, description = $3 WHERE id = $4`, [
-      label.name,
-      label.kind,
-      label.description,
-      id,
-    ]),
-  );
-  if ((result.rowCount ?? 0) === 0) return null;
-  return (await listLabels()).find((entry) => entry.id === id) ?? null;
+export async function updateLabel(id: string, label: LabelInput) {
+  return writeBoard((tx) => {
+    const before = tx.select().from(labels).where(eq(labels.id, id)).get();
+    if (!before) return null;
+    tx.update(labels)
+      .set(labelValues(tx, label, id))
+      .where(eq(labels.id, id))
+      .run();
+    if (before.name !== label.name || before.kind !== label.kind) touchAssigned(tx, id);
+    return readLabels(tx).find((entry) => entry.id === id) ?? null;
+  });
 }
-
-export async function deleteLabel(id: string): Promise<boolean> {
-  const db = getPool();
-  const result = await withDeadlockRetry(() =>
-    db.query("DELETE FROM memory_labels WHERE id = $1", [id]),
-  );
-  return (result.rowCount ?? 0) > 0;
-}
-
-async function insertCardRow(db: Queryable, card: CardInput): Promise<Card> {
-  const { rows } = await db.query<CardRow>(
-    `INSERT INTO cards (id, kind, title, body, x, y, tags, topics, archived)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-    ON CONFLICT (id) DO NOTHING
-    RETURNING *`,
-    [
-      card.id,
-      card.kind,
-      card.title,
-      card.body,
-      card.position.x,
-      card.position.y,
-      card.tags,
-      card.topics,
-      card.archived,
-    ],
-  );
-
-  const [row] = rows;
-  const existing = row ? toCard(row) : await findCard(card.id, db);
-  if (!existing) throw new Error("Card disappeared while it was being created");
-  return existing;
-}
-
-// All writers that can occupy or free canvas space take the same transaction lock.
-// Keep snapshot reads in a separate statement so they see the previous writer's commit.
-export function withPlacementLock<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  return withDeadlockRetry(() =>
-    withTransaction(async (client) => {
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('cards:auto_placement', 0))",
-      );
-      return work(client);
-    }),
-  );
-}
-
-export async function insertCard(card: CardInput): Promise<Card> {
-  return withPlacementLock((client) => insertCardRow(client, card));
-}
-
-export async function insertAutoPlacedCard(
-  card: Omit<CardInput, "position">,
-  computePosition: (existingCards: Card[]) => CardInput["position"],
-): Promise<Card> {
-  return withPlacementLock(async (client) => {
-    const existingCards = await listCards(client);
-    const input = cardInputSchema.parse({ ...card, position: computePosition(existingCards) });
-    return insertCardRow(client, input);
+export async function deleteLabel(id: string) {
+  return writeBoard((tx) => {
+    touchAssigned(tx, id);
+    return !!tx.delete(labels).where(eq(labels.id, id)).run().changes;
   });
 }
 
-export class CardValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "CardValidationError";
-  }
+function assign(db: NodeSQLiteDatabase, cardId: string, names: string[]) {
+  const keys = [...new Set(names.map(labelKey))];
+  const catalog = db.select().from(labels).where(inArray(labels.nameKey, keys)).all();
+  const byKey = new Map(catalog.map((label) => [label.nameKey, label.id]));
+  if (byKey.size !== keys.length)
+    throw Object.assign(new Error("Unknown tag or topic"), { code: "unknown_label" });
+  db.delete(assignments).where(eq(assignments.cardId, cardId)).run();
+  if (keys.length)
+    db.insert(assignments)
+      .values(
+        keys.map((key, ordinal) => ({
+          cardId,
+          labelId: byKey.get(key)!,
+          ordinal,
+        })),
+      )
+      .run();
 }
 
+export function insertCardRow(db: NodeSQLiteDatabase, card: CardInput, createdAt = Date.now()) {
+  const { tags, topics, position, ...content } = card;
+  db.insert(cards)
+    .values({ ...content, ...position, createdAt, updatedAt: createdAt })
+    .run();
+  assign(db, card.id, [...tags, ...topics]);
+}
+
+function createCard(db: NodeSQLiteDatabase, card: CardInput) {
+  const [existing] = readCards(db, [card.id]);
+  if (existing) return existing;
+  insertCardRow(db, card);
+  return readCards(db, [card.id])[0];
+}
+
+export async function insertCard(card: CardInput) {
+  return writeBoard((tx) => createCard(tx, card));
+}
+export async function insertAutoPlacedCard(
+  card: Omit<CardInput, "position">,
+  computePosition: (existingCards: Card[]) => CardInput["position"],
+) {
+  return writeBoard((tx) =>
+    createCard(tx, cardInputSchema.parse({ ...card, position: computePosition(readCards(tx)) })),
+  );
+}
+
+export class CardValidationError extends Error {}
 export type PartialCardChanges = Omit<CardChanges, "tags" | "topics"> & {
   tags?: string[];
   topics?: string[];
 };
 
-function buildCardUpdateValues(
-  changes: CardChanges,
-): Record<string, string | number | boolean | string[] | Date> {
-  const values: Record<string, string | number | boolean | string[] | Date> = {};
-
-  if (
-    changes.kind !== undefined ||
-    changes.title !== undefined ||
-    changes.body !== undefined ||
-    changes.tags !== undefined ||
-    changes.topics !== undefined
-  ) {
-    values.updated_at = new Date();
-  }
-
-  if (changes.title !== undefined) values.title = changes.title;
-  if (changes.kind !== undefined) values.kind = changes.kind;
-  if (changes.body !== undefined) values.body = changes.body;
-  if (changes.position !== undefined) {
-    values.x = changes.position.x;
-    values.y = changes.position.y;
-  }
-  if (changes.tags !== undefined) values.tags = changes.tags;
-  if (changes.topics !== undefined) values.topics = changes.topics;
-  if (changes.archived !== undefined) values.archived = changes.archived;
-
-  return values;
-}
-
-async function updateCardRow(
-  db: Queryable,
-  id: string,
-  changes: CardChanges,
-): Promise<Card | null> {
-  const entries = Object.entries(buildCardUpdateValues(changes));
-  const setClause = entries.map(([column], index) => `${column} = $${index + 1}`).join(", ");
-  const params = [...entries.map(([, value]) => value), id];
-  const { rows } = await db.query<CardRow>(
-    `UPDATE cards SET ${setClause} WHERE id = $${params.length} RETURNING *`,
-    params,
-  );
-  const [row] = rows;
-  return row ? toCard(row) : null;
-}
-
-export async function updateCard(id: string, changes: CardChanges): Promise<Card | null> {
-  return withPlacementLock((client) => updateCardRow(client, id, changes));
-}
-
-export async function patchCard(id: string, changes: PartialCardChanges): Promise<Card | null> {
-  if ((changes.tags === undefined) === (changes.topics === undefined)) {
-    const parsed = cardChangesSchema.safeParse(changes);
-    if (!parsed.success) {
-      throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
-    }
-    return updateCard(id, parsed.data);
-  }
-
-  return withPlacementLock(async (client) => {
-    const { rows } = await client.query<CardRow>("SELECT * FROM cards WHERE id = $1 FOR UPDATE", [
-      id,
-    ]);
-    const [existing] = rows;
+export async function patchCard(id: string, changes: PartialCardChanges) {
+  return writeBoard((tx) => {
+    const [existing] = readCards(tx, [id]);
     if (!existing) return null;
-
-    const parsed = cardChangesSchema.safeParse({
-      ...changes,
-      tags: changes.tags ?? existing.tags,
-      topics: changes.topics ?? existing.topics,
-    });
-    if (!parsed.success) {
+    const parsed = cardChangesSchema.safeParse(
+      changes.tags || changes.topics
+        ? {
+            ...changes,
+            tags: changes.tags ?? existing.tags,
+            topics: changes.topics ?? existing.topics,
+          }
+        : changes,
+    );
+    if (!parsed.success)
       throw new CardValidationError(parsed.error.issues[0]?.message ?? "Invalid card update.");
-    }
-
-    return updateCardRow(client, id, parsed.data);
+    const { tags, topics, position, archived, kind, title, body } = parsed.data;
+    const edited =
+      tags !== undefined || kind !== undefined || title !== undefined || body !== undefined;
+    tx.update(cards)
+      .set({ ...position, archived, kind, title, body, updatedAt: edited ? Date.now() : undefined })
+      .where(eq(cards.id, id))
+      .run();
+    if (tags && topics) assign(tx, id, [...tags, ...topics]);
+    return readCards(tx, [id])[0];
   });
 }
+export async function updateCard(id: string, changes: CardChanges) {
+  return patchCard(id, changes);
+}
 
-export async function removeCard(id: string): Promise<boolean> {
-  return withPlacementLock(async (client) => {
-    const result = await client.query("DELETE FROM cards WHERE id = $1", [id]);
-    if (!result.rowCount) return false;
-    await client.query(
-      "UPDATE memory_captures SET fingerprint = NULL WHERE id = $1 AND pending IS NULL",
-      [id],
-    );
+export async function removeCard(id: string) {
+  return writeBoard((tx) => {
+    if (!tx.delete(cards).where(eq(cards.id, id)).run().changes) return false;
+    tx.update(captures)
+      .set({ fingerprint: null })
+      .where(and(eq(captures.id, id), isNull(captures.pending)))
+      .run();
     return true;
   });
 }
 
-class MissingCardInPositionBatch extends Error {}
-
 export async function updateCardPositions(
   positions: CardPositionUpdate[],
   expectedBoard?: CardPositionUpdate[],
-): Promise<Card[] | null> {
-  try {
-    return await withPlacementLock(async (client) => {
-      // A publication or another tab's move can commit after the preview's last
-      // snapshot. Check the complete active layout while holding the writer lock.
-      if (expectedBoard) {
-        const { rows } = await client.query<Pick<CardRow, "id" | "x" | "y">>(
-          "SELECT id, x, y FROM cards WHERE NOT archived",
-        );
-        const expected = new Map(expectedBoard.map(({ id, position }) => [id, position]));
-        if (
-          expected.size !== rows.length ||
-          rows.some(({ id, x, y }) => {
-            const point = expected.get(id);
-            return !point || point.x !== x || point.y !== y;
-          })
-        )
-          return null;
-      }
-      const { rows } = await client.query<CardRow>(
-        `UPDATE cards AS card
-        SET x = position.x, y = position.y
-        FROM unnest(
-          $1::uuid[],
-          $2::double precision[],
-          $3::double precision[]
-        ) AS position(id, x, y)
-        WHERE card.id = position.id
-        RETURNING card.*`,
-        [
-          positions.map(({ id }) => id),
-          positions.map(({ position }) => position.x),
-          positions.map(({ position }) => position.y),
-        ],
-      );
-
-      if (rows.length !== positions.length) throw new MissingCardInPositionBatch();
-      const cards = new Map(rows.map((row) => [row.id, toCard(row)]));
-      return positions.map(({ id }) => cards.get(id)!);
+) {
+  return writeBoard((tx) => {
+    const affected = expectedBoard ? undefined : positions.map(({ id }) => id);
+    const current = new Map(readCards(tx, affected).map((card) => [card.id, card]));
+    if (expectedBoard) {
+      const active = [...current.values()].filter((card) => !card.archived);
+      const expected = new Map(expectedBoard.map(({ id, position }) => [id, position]));
+      if (
+        expected.size !== active.length ||
+        active.some(({ id, position }) => {
+          const point = expected.get(id);
+          return !point || point.x !== position.x || point.y !== position.y;
+        })
+      )
+        return null;
+    }
+    if (positions.some(({ id }) => !current.has(id))) return null;
+    return positions.map(({ id, position }) => {
+      tx.update(cards).set(position).where(eq(cards.id, id)).run();
+      return { ...current.get(id)!, position };
     });
-  } catch (error) {
-    if (error instanceof MissingCardInPositionBatch) return null;
-    throw error;
-  }
+  });
 }
 
-export async function recordEnrichmentAttemptStarted(
-  attempt: EnrichmentAttemptStarted,
-): Promise<void> {
-  await getPool().query(
-    `INSERT INTO analytics_ai_enrichment_attempts (
-      id, status, provider, model, prompt_version, input_character_count, existing_tag_count, title_source,
-      exploration_session_id, exploration_run_id
-    ) VALUES ($1, 'started', $2, $3, $4, $5, $6, $7, $8, $9)
-    ON CONFLICT (id) DO NOTHING`,
-    [
-      attempt.id,
-      attempt.provider,
-      attempt.model,
-      attempt.promptVersion,
-      attempt.inputCharacterCount,
-      attempt.existingTagCount,
-      attempt.titleSource ?? "generated",
-      attempt.explorationSessionId ?? null,
-      attempt.explorationRunId ?? null,
-    ],
-  );
+export async function recordEnrichmentAttemptStarted(attempt: EnrichmentAttemptStarted) {
+  getDb()
+    .insert(attempts)
+    .values({
+      ...attempt,
+      status: "started",
+      titleSource: attempt.titleSource ?? "generated",
+      createdAt: Date.now(),
+    })
+    .onConflictDoNothing()
+    .run();
 }
 
-export async function recordExplorationRunStarted(run: ExplorationRun): Promise<void> {
-  await getPool().query(
-    `INSERT INTO analytics_ai_exploration_runs
-      (id, session_id, operation, status, provider, model, selected_card_count, question_character_count)
-    VALUES ($1, $2, $3, 'started', $4, $5, $6, $7)
-    ON CONFLICT (id) DO NOTHING`,
-    [
-      run.id,
-      run.sessionId,
-      run.operation,
-      run.provider,
-      run.model,
-      run.selectedCardCount,
-      run.questionCharacterCount,
-    ],
-  );
+export async function recordExplorationRunStarted(run: ExplorationRun) {
+  getDb()
+    .insert(runs)
+    .values({ ...run, status: "started", promptVersion: "exploration-v1", createdAt: Date.now() })
+    .onConflictDoNothing()
+    .run();
 }
 
-export async function recordExplorationRunCompleted(run: CompletedExplorationRun): Promise<void> {
-  await getPool().query(
-    `UPDATE analytics_ai_exploration_runs SET
-      status = $1, latency_ms = $2, error_code = $3,
-      candidate_count = $4, suggestion_count = $5,
-      observation_count = $6, idea_count = $7,
-      prompt_tokens = $8, completion_tokens = $9,
-      total_tokens = $10, provider_cost = $11, completed_at = now()
-    WHERE id = $12`,
-    [
-      run.status,
-      run.latencyMs,
-      run.errorCode,
-      run.metrics.candidateCount ?? null,
-      run.metrics.suggestionCount ?? null,
-      run.metrics.observationCount ?? null,
-      run.metrics.ideaCount ?? null,
-      run.usage.promptTokens,
-      run.usage.completionTokens,
-      run.usage.totalTokens,
-      run.usage.providerCost,
-      run.id,
-    ],
-  );
+export async function recordExplorationRunCompleted(run: CompletedExplorationRun) {
+  getDb()
+    .update(runs)
+    .set({
+      status: run.status,
+      latencyMs: run.latencyMs,
+      errorCode: run.errorCode,
+      ...run.metrics,
+      ...run.usage,
+      completedAt: Date.now(),
+    })
+    .where(eq(runs.id, run.id))
+    .run();
 }
 
-export async function recordExplorationEvent(
+export function insertExplorationEvent(
+  db: NodeSQLiteDatabase,
   event: ExplorationEvent & { cardId?: string },
-  db: Queryable = getPool(),
-): Promise<void> {
-  await db.query(
-    `INSERT INTO analytics_ai_exploration_events
-      (id, session_id, event, run_id, card_id, selected_card_count, selection_source, idea_index)
-    SELECT $1, $2, $3, $4, $5, $6, $7, $8
-    WHERE $4::uuid IS NULL OR EXISTS (
-      SELECT 1 FROM analytics_ai_exploration_runs WHERE id = $4 AND session_id = $2
-    ) ON CONFLICT DO NOTHING`,
-    [
-      crypto.randomUUID(),
-      event.sessionId,
-      event.event,
-      event.runId ?? null,
-      event.cardId ?? null,
-      event.selectedCardCount ?? null,
-      event.selectionSource ?? null,
-      event.ideaIndex ?? null,
-    ],
-  );
+) {
+  if (
+    event.runId &&
+    db.select().from(runs).where(eq(runs.id, event.runId)).get()?.sessionId !== event.sessionId
+  )
+    return;
+  db.insert(events)
+    .values({ ...event, id: crypto.randomUUID(), createdAt: Date.now() })
+    .onConflictDoNothing()
+    .run();
 }
 
-async function recordEnrichmentAttemptCompleted(
-  attempt:
-    | (EnrichmentAttemptSucceeded & { status: "succeeded" })
-    | (EnrichmentAttemptFailed & { status: "failed" }),
-): Promise<void> {
-  const succeeded = attempt.status === "succeeded" ? attempt : null;
-  await getPool().query(
-    `INSERT INTO analytics_ai_enrichment_attempts (
-      id, status, provider, model, prompt_version, title_source,
-      exploration_session_id, exploration_run_id, error_code, latency_ms,
-      input_character_count, existing_tag_count, generated_title_fingerprint,
-      generated_tag_fingerprints, generated_tag_count, vocabulary_reuse_count,
-      prompt_tokens, completion_tokens, total_tokens, provider_cost, completed_at
-    ) VALUES (
-      $1, $2, $3, $4, $5, $6,
-      $7, $8, $9, $10,
-      $11, $12, $13,
-      $14, $15, $16,
-      $17, $18, $19, $20, now()
-    )
-    ON CONFLICT (id) DO UPDATE SET
-      status = EXCLUDED.status,
-      provider = EXCLUDED.provider,
-      model = EXCLUDED.model,
-      prompt_version = EXCLUDED.prompt_version,
-      title_source = EXCLUDED.title_source,
-      exploration_session_id = EXCLUDED.exploration_session_id,
-      exploration_run_id = EXCLUDED.exploration_run_id,
-      error_code = EXCLUDED.error_code,
-      latency_ms = EXCLUDED.latency_ms,
-      input_character_count = EXCLUDED.input_character_count,
-      existing_tag_count = EXCLUDED.existing_tag_count,
-      generated_title_fingerprint = EXCLUDED.generated_title_fingerprint,
-      generated_tag_fingerprints = EXCLUDED.generated_tag_fingerprints,
-      generated_tag_count = EXCLUDED.generated_tag_count,
-      vocabulary_reuse_count = EXCLUDED.vocabulary_reuse_count,
-      prompt_tokens = EXCLUDED.prompt_tokens,
-      completion_tokens = EXCLUDED.completion_tokens,
-      total_tokens = EXCLUDED.total_tokens,
-      provider_cost = EXCLUDED.provider_cost,
-      completed_at = EXCLUDED.completed_at`,
-    [
-      attempt.id,
-      attempt.status,
-      attempt.provider,
-      attempt.model,
-      attempt.promptVersion,
-      attempt.titleSource ?? "generated",
-      attempt.explorationSessionId ?? null,
-      attempt.explorationRunId ?? null,
-      attempt.status === "failed" ? attempt.errorCode : null,
-      attempt.latencyMs,
-      attempt.inputCharacterCount,
-      attempt.existingTagCount,
-      succeeded?.generatedTitleFingerprint ?? null,
-      succeeded?.generatedTagFingerprints ?? null,
-      succeeded?.generatedTagCount ?? null,
-      succeeded?.vocabularyReuseCount ?? null,
-      attempt.usage.promptTokens,
-      attempt.usage.completionTokens,
-      attempt.usage.totalTokens,
-      attempt.usage.providerCost,
-    ],
-  );
+export async function recordExplorationEvent(event: ExplorationEvent) {
+  insertExplorationEvent(getDb(), event);
 }
 
-export async function recordEnrichmentAttemptSucceeded(
-  attempt: EnrichmentAttemptSucceeded,
-): Promise<void> {
-  await recordEnrichmentAttemptCompleted({ ...attempt, status: "succeeded" });
+function completeAttempt(attempt: EnrichmentAttemptSucceeded | EnrichmentAttemptFailed) {
+  const failed = "errorCode" in attempt;
+  const { usage, ...metadata } = attempt;
+  const values = {
+    ...metadata,
+    ...usage,
+    status: failed ? ("failed" as const) : ("succeeded" as const),
+    titleSource: attempt.titleSource ?? "generated",
+    explorationSessionId: attempt.explorationSessionId ?? null,
+    explorationRunId: attempt.explorationRunId ?? null,
+    errorCode: failed ? attempt.errorCode : null,
+    generatedTitleFingerprint: failed ? null : attempt.generatedTitleFingerprint,
+    generatedTagFingerprints: failed ? null : attempt.generatedTagFingerprints,
+    generatedTagCount: failed ? null : attempt.generatedTagCount,
+    vocabularyReuseCount: failed ? null : attempt.vocabularyReuseCount,
+    completedAt: Date.now(),
+  };
+  getDb()
+    .insert(attempts)
+    .values({ ...values, createdAt: Date.now() })
+    .onConflictDoUpdate({ target: attempts.id, set: values })
+    .run();
 }
-
-export async function recordEnrichmentAttemptFailed(
-  attempt: EnrichmentAttemptFailed,
-): Promise<void> {
-  await recordEnrichmentAttemptCompleted({ ...attempt, status: "failed" });
+export async function recordEnrichmentAttemptSucceeded(attempt: EnrichmentAttemptSucceeded) {
+  completeAttempt(attempt);
+}
+export async function recordEnrichmentAttemptFailed(attempt: EnrichmentAttemptFailed) {
+  completeAttempt(attempt);
 }

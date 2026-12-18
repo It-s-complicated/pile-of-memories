@@ -24,19 +24,19 @@ Organization reflects card content through tags and topics. AI fills in missing 
 - Capture is description-first: Save commits the Markdown, closes the editor and confirms “Memory saved”. Background work survives leaving the app. A failed save keeps the draft open.
 - Installed Android sharing prefills normal memory capture with text and links. Incoming content survives sign-in in the URL; once capture opens, it follows the same temporary editing and saving flow as any new memory.
 - Cards are read as Markdown and edited (title, text, tags, derived links) in one dialog.
-- Runs on SvelteKit + Svelte Flow canvas, self-hosted PostgreSQL on Coolify with `LISTEN/NOTIFY` live snapshots and a TanStack DB browser cache backed by SQLite.
+- Runs on SvelteKit + Svelte Flow canvas, self-hosted SQLite on Coolify with post-commit live snapshots and a TanStack DB browser cache backed by SQLite.
 - AI title suggestions run through TanStack AI → OpenCode Console (Zen), enabled by `OPENCODE_API_KEY`; TypeSafe suggests card kind and labels using `TYPESAFE_API_KEY` and the managed database vocabulary.
 
 ## Current Behavior and Constraints
 
-- Memory cards are Svelte Flow nodes (`type === "memory"`) persisted in PostgreSQL; positions stored per card.
+- Memory cards are Svelte Flow nodes (`type === "memory"`) persisted in SQLite; positions stored per card.
 - Cluster grouping uses weighted tag/topic similarity and complete-link grouping; shared topics carry more weight than broad tags. See [GUIDED_MEMORY_PLACEMENT.md](GUIDED_MEMORY_PLACEMENT.md) for the accepted placement and layout behavior.
 - Only finished cards enter the live board, lists and browser cache. The originating tab pans to the latest capture at its current zoom once the card is measured, deferring while a dialog or preview is open. Other tabs and reloads do not follow it.
 - Automatic placement never moves existing cards. Only **Reorganize** starts a full-board preview; cancel discards proposed moves and apply persists reviewed changes. Background cluster names are centered behind their largest matching group, as recorded in [DESIGN.md](DESIGN.md).
 - Markdown is an important, near-term-binding format for card bodies.
 - Selecting an exploration idea opens capture with its editable title and type. Saving queues enrichment with the supplied metadata. Source-card context clarifies generic idea wording; labels still describe the idea itself rather than being inherited automatically. Private analytics connect exploration operations, draft selection/cancellation, enrichment, and successful saves without retaining card or question text.
 - **Explore** starts from an existing card. TypeSafe ranks a bounded set of related cards by usefulness, including other perspectives and counterpoints. The owner chooses up to eight source cards and an optional question; TanStack AI generates observations, new ideas, and follow-up questions with source references. Ideas can be edited and saved through normal capture, with source links in their Markdown. Exploration sessions are temporary; existing cards and positions change only through the normal editing and saving flows.
-- Live updates stream complete snapshots after Postgres invalidations; the configured deployment adapter and hosting runtime must support persistent streams, unbuffered SSE, and `Cache-Control: no-store`. Writes require a connection; there is no offline write queue.
+- Live updates stream complete snapshots after post-commit invalidations; the configured deployment adapter and hosting runtime must support persistent streams, unbuffered SSE, and `Cache-Control: no-store`. Writes require a connection; there is no offline write queue.
 - Zod schemas with inferred types are preferred over hand-written validators.
 - Changes stay small and app-shaped; Svelte Flow APIs are preferred over custom canvas code.
 
@@ -48,12 +48,12 @@ Organization reflects card content through tags and topics. AI fills in missing 
 ## Brand Commitments
 
 - The name is **"Pile of Memories"**.
-- Private-by-default and self-directed: own self-hosted PostgreSQL database on Coolify, own API keys, no public deployment, no accounts beyond the owner.
+- Private-by-default and self-directed: own self-hosted SQLite database on Coolify, own API keys, no public deployment, no accounts beyond the owner.
 
 ## Evidence on Hand
 
-- Working implementation: spatial canvas, memory nodes, tag editor, Markdown rendering, guided placement and cluster reorganization, AI title/tag enrichment, live Postgres-backed sync.
-- Product docs: README.md, GUIDED_MEMORY_PLACEMENT.md, DATABASE_SCHEMA.md, COOLIFY.md, migrations/.
+- Working implementation: spatial canvas, memory nodes, tag editor, Markdown rendering, guided placement and cluster reorganization, AI title/tag enrichment, live SQLite-backed sync.
+- Product docs: README.md, GUIDED_MEMORY_PLACEMENT.md, DATABASE_SCHEMA.md, COOLIFY.md, drizzle/.
 - No testimonials, external users, metrics, or press exist; none may be fabricated.
 
 ## Product Principles
