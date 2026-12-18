@@ -14,5 +14,5 @@ docs
 !.env.example
 .agents/skills/*
 !.agents/skills/board-review/
-
+memories.json
 .vitest/
