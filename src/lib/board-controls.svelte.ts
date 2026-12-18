@@ -441,10 +441,15 @@ export class BoardState implements BoardControls {
 
   showCardDialog = (dialog: HTMLDialogElement): (() => void) => {
     const close = showModal(dialog);
-    this.#cardDialogs += 1;
+    // Only the reveal effect should track this count, not the dialog attachment.
+    untrack(() => {
+      this.#cardDialogs += 1;
+    });
     return () => {
       close();
-      this.#cardDialogs -= 1;
+      untrack(() => {
+        this.#cardDialogs -= 1;
+      });
     };
   };
 
