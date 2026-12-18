@@ -24,6 +24,7 @@ export async function selectMemoryLabels(
   if (input.kind && vocabulary.length === 0) {
     return { kind: input.kind, tags: [], topics: [], inputTokens: 0, outputTokens: 0 };
   }
+  if (!TYPESAFE_API_KEY) throw new Error("Missing classification credentials");
   const candidates = vocabulary.map((label, index) => ({ ...label, questionId: `label_${index}` }));
   const answers = await decide({
     adapter: createTypesafeDecider(LABEL_MODEL, TYPESAFE_API_KEY),

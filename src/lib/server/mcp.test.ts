@@ -554,6 +554,34 @@ describe("Pile of Memories MCP server", () => {
     );
   });
 
+  it("reserves space above existing cards for MCP titles longer than the capture limit", async () => {
+    cards[0].position = { x: 0, y: 800 };
+    const result = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: { name: "create_memory", arguments: { title: "WWWWWW ".repeat(100) } },
+      },
+      makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]),
+    );
+    const created = parseToolJson(result.parsed).memory as Card;
+    expect(Math.abs(created.position.x)).toBeGreaterThanOrEqual(344);
+  });
+
+  it("honors explicit create_memory coordinates without auto-placement", async () => {
+    const position = { x: 1, y: 2 };
+    const result = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: { name: "create_memory", arguments: { title: "Manual", position } },
+      },
+      makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]),
+    );
+    expect(parseToolJson(result.parsed).memory).toMatchObject({ position });
+    expect(listCards).not.toHaveBeenCalled();
+  });
+
   it("auto-places newly created memories without overlapping existing cards and merges tags/topics on partial update", async () => {
     const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
 
@@ -575,8 +603,8 @@ describe("Pile of Memories MCP server", () => {
     );
     const created = parseToolJson(createdRes.parsed).memory as Card;
     expect(created.id).toBe(CARD_NEW_ID);
-    // Placed near the matching card without colliding at (0, 0).
-    expect(created.position).not.toEqual({ x: 0, y: 0 });
+    // The archived card at (400, 0) does not block the closest slot.
+    expect(created.position).toEqual({ x: 344, y: 0 });
 
     // Partial label update (only topics provided) keeps existing tags so cardChangesSchema passes.
     const updatedRes = await rpcCall(

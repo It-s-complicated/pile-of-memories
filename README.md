@@ -19,9 +19,14 @@ The database schema is described in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 New cards are classified as **Memory** (a personal recollection), **Idea** (something to try or
 create), or **Note** (reference information, reminders, or tasks). TypeSafe selects the type in
-the same request as tag suggestions. Review or change it before saving, or later in the editor.
-Canvas labels and icons distinguish the types; clustering still uses tags and topics. If enrichment
-is unavailable, capture defaults to an editable Note. Existing cards remain Memories.
+the same request as tag suggestions. Edit the finished card to change any of these fields.
+
+**Save** commits the original Markdown to PostgreSQL before closing capture with “Memory saved”.
+If saving fails the draft stays open. There is no review step. A background worker enriches the
+memory and places only that card, even if the app is closed. Missing credentials or repeated provider
+failures yield an editable Memory with a title from its text; supplied titles and types take priority.
+The completed card appears through live sync. Only the originating tab pans to it, preserving zoom.
+Choose **Reorganize** manually to preview a new arrangement for the board.
 
 ## Export
 
@@ -29,7 +34,9 @@ Open **Board tools** below the board title and choose **Export memories** to dow
 saved memories, including archived ones, Markdown bodies, IDs, canvas positions, timestamps,
 links, and assigned tags/topics. The file also includes the complete managed tag and topic
 vocabularies, even when the board is filtered.
-The version-2 export also includes managed label IDs, types, and enrichment descriptions, including unused labels.
+The version-3 export retains managed label IDs, types, and enrichment descriptions, including unused
+labels. It adds `pendingMemories` for committed captures not yet on the board, including their UUID,
+Markdown, timestamp and any supplied metadata/source IDs, without internal queue or analytics fields.
 The download reads PostgreSQL and requires the approved session and a working connection.
 Save edits and apply layout previews before exporting.
 
@@ -105,11 +112,9 @@ and add cards yourself. For larger piles, related suggestions consider a bounded
 
 Reflections separate observations from new possibilities and reference the selected source
 cards. Change the context or use a suggested question to reflect again. **Save as new card**
-starts tag/topic enrichment immediately and opens the editable review, reusing the idea's existing
-title and type. The classifier uses the idea and its source-card context; source labels are not
-automatically copied. Source links remain in the Markdown body. Failed tag suggestions can be
-retried, or the card can be finished manually.
-Canceling a draft returns to the exploration; after saving, it returns once the layout preview is resolved.
+opens capture with an editable title, type and Markdown, including source links. After Save, the
+classifier uses the idea and its source-card context; source labels are not automatically copied.
+Saving or canceling returns to the exploration. Close it to reveal the latest saved card.
 Saved source links reopen the original card using `?memory=<card UUID>`.
 
 Exploration uses the existing `TYPESAFE_API_KEY` and `OPENCODE_API_KEY`. Nothing is written until
@@ -135,7 +140,7 @@ The default broad tags distinguish personal **Project** work (mainly software), 
 context), and **Personal development** (deliberate self-improvement in life or at work).
 Migration 0008 applies these descriptions to unchanged defaults; custom definitions are preserved.
 
-Capture and card editing have separate tag and topic selectors. New labels are created in the
+Card editing has separate tag and topic selectors. New labels are created in the
 manager, not implicitly by typing into a card. Names are unique across both types, ignoring case.
 Renaming or changing a label's type updates assignments on all cards, including archived cards.
 Deleting a label requires confirmation and removes only its assignments, never the cards.
@@ -176,7 +181,8 @@ and closes the board in other open tabs. Cached cards are private data stored on
 On repeat visits, cached cards and the saved viewport appear while the server snapshot loads. The
 server reads the first snapshot before opening its PostgreSQL listener, then reads again after
 subscribing to cover changes in between. Server snapshots reconcile edits and deletions into the
-local collection; successful write responses also update it immediately.
+local collection; successful edits also update it immediately. Captures are never inserted
+optimistically. Only the finished card enters the cache through live sync.
 
 Writes always require a connection and validated server access. There is no offline write queue.
 Dragging and layout previews stay in Svelte Flow until saved; failed moves revert to confirmed cards.
@@ -200,11 +206,10 @@ preserves the capture URL. Reloading or closing capture discards its unsaved dra
 
 On supported Android browsers, install the HTTPS app and choose **Pile of Memories** from another
 app's Share sheet. Shared titles, text, and links open in the existing capture dialog for editing;
-**Continue** runs the usual AI suggestions and review. Nothing is saved until **Create card**.
-Creation uses the normal placement and reorganization preview. Files and images are not accepted.
+**Save** uses the same durable background flow. Files and images are not accepted.
 
 Shared content prefills the normal capture dialog. The incoming parameters remain in the URL through
-sign-in, then are removed when the dialog opens. Editing, review, saving, and cancellation work
+sign-in, then are removed when the dialog opens. Editing, saving, and cancellation work
 as they do for any new memory. Reloading or closing capture discards unsaved content. Shares over the
 8,000-character capture limit stay intact for editing and must be shortened before continuing.
 
@@ -212,7 +217,7 @@ The manifest uses Web Share Target with a GET launch at `/?action=new-memory` an
 `share_title`, `share_text`, and `share_url`. For a browser smoke test, open
 `/?action=new-memory&share_title=Read%20this&share_text=A%20note&share_url=https%3A%2F%2Fexample.com`.
 Test while signed out, sign in, edit, then save or cancel. Confirm that saving creates one card
-containing the text/link and opens the normal layout review when positions change. Reload or reopen
+containing the text/link without a layout preview. Reload or reopen
 capture after cancellation and confirm that the shared content does not return.
 Existing Android installs may need a manifest update or reinstallation to register the share target.
 Verify the native Share sheet on a physical Android device after deployment; iOS installed web apps
@@ -225,6 +230,11 @@ shortcuts depend on the platform (supported on Android, not as custom long-press
 An iOS Shortcut can open the capture URL instead. There is no service worker or offline app shell;
 opening the app, authenticating, and saving memories still require a connection. The SQLite cache
 speeds up card loading after authentication.
+
+The Node server starts two capture workers per process at runtime, not during the build. They poll
+PostgreSQL for committed work. Each provider attempt has a 60-second deadline; failures retry after
+5 and 20 seconds, then publish fallback metadata. Missing credentials go directly to fallback.
+See [Coolify operations](COOLIFY.md#capture-worker) for restart and monitoring guidance.
 
 Live queries require the Node adapter and a persistent runtime: each open tab holds an unbuffered
 `text/event-stream` response and a dedicated Postgres.js listener. SvelteKit sets
@@ -255,9 +265,11 @@ backup guidance, and local SSH tunnel access. Backups are yours to arrange; a se
 has no point-in-time recovery unless you configure it.
 
 Run the database integration check **only against a disposable test database**. It truncates cards
-and changes labels; never point it at production or the migrated board:
+and capture receipts, and changes labels. Use a database name ending in `_test`.
+Use the mock environment for unrelated settings, never production credentials:
 
 ```sh
+set -a; source .env.mock; set +a
 DATABASE_INTEGRATION_TEST=1 \
 DATABASE_SSL=false \
 DATABASE_CONNECTION_STRING='postgresql://…/memories_test' \

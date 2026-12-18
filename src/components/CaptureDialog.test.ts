@@ -1,5 +1,6 @@
 import { render } from "svelte/server";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
+import type { IdeaDraft } from "../lib/exploration";
 
 const { page } = vi.hoisted(() => ({
   page: {
@@ -11,24 +12,17 @@ const { page } = vi.hoisted(() => ({
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 vi.mock("$app/state", () => ({ page }));
-vi.mock("../lib/cards.remote", () => ({
-  createCard: { preflight: () => ({ pending: 0 }) },
-}));
-vi.mock("../lib/enrichment.remote", () => ({ enrichMemory: vi.fn() }));
 vi.mock("../lib/exploration-analytics.remote", () => ({ trackExplorationEvent: vi.fn() }));
 
 import CaptureDialog from "./CaptureDialog.svelte";
 
-async function capture() {
+async function capture(initialDraft?: IdeaDraft) {
   return (
     await render(CaptureDialog, {
       props: {
-        vocabulary: [],
-        labelsReady: true,
-        boardReady: true,
+        initialDraft,
         oncreate: vi.fn(),
         onclose: vi.fn(),
-        getPosition: () => ({ x: 0, y: 0 }),
       },
     })
   ).body;
@@ -47,11 +41,36 @@ it("prefills normal capture directly from the visible share URL", async () => {
   };
   const html = await capture();
   expect(html).toContain("Read\n\nGrüße\n\nhttps://example.com</textarea>");
-  expect(html).toContain("Continue");
+  expect(html).toMatch(/type="submit"[^>]*>Save<\/button>/);
+  expect(html).not.toContain("Continue");
+  expect(html).not.toContain("Review");
   expect(html).not.toContain("Create card");
 });
 
 it("starts ordinary capture empty after the share parameters have been consumed", async () => {
   const html = await capture();
   expect(html).toMatch(/<textarea\b[^>]*><\/textarea>/);
+  expect(html).toMatch(/type="submit"[^>]*disabled[^>]*>Save<\/button>/);
+});
+
+it("keeps oversized shares editable without offering to save truncated text", async () => {
+  const text = "a".repeat(8001);
+  page.url.searchParams.set("share_text", text);
+  const html = await capture();
+  expect(html).toContain(text);
+  expect(html).toContain("Shorten it to 8,000 characters");
+  expect(html).toMatch(/type="submit"[^>]*disabled[^>]*>Save<\/button>/);
+});
+
+it("lets an idea be saved with its supplied title, kind and source links immediately", async () => {
+  const html = await capture({
+    title: "Test a thought",
+    kind: "idea",
+    body: "A new idea\n\n## Inspired by\n\n- [A card](?memory=source)",
+  });
+  expect(html).toContain('value="Test a thought"');
+  expect(html).toMatch(/<option[^>]*value="idea"[^>]*selected/);
+  expect(html).toContain("[A card](?memory=source)");
+  expect(html).toMatch(/type="submit"[^>]*>Save<\/button>/);
+  expect(html).not.toContain("Finding tags");
 });

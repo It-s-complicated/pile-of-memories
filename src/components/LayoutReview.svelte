@@ -15,7 +15,7 @@
     type="button"
     class="card-button"
     onclick={board.applyLayout}
-    disabled={board.savingLayout}
+    disabled={board.savingLayout || board.layoutStale}
   >{board.savingLayout ? "Saving…" : "Apply layout"}</button>
 </div>
 

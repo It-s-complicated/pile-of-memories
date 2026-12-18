@@ -5,12 +5,21 @@ import type { Card, CardInput } from "../card";
 import {
   insertCard,
   listCards,
+  listLabels,
   removeCard,
   updateCard,
   updateCardPositions,
   updateLabel,
   getBoardSnapshot,
 } from "./database";
+import {
+  claimCapture,
+  overdueCaptureCount,
+  publishCapture,
+  retryCapture,
+  saveCapture,
+} from "./captures";
+import { processNextCapture } from "./capture-worker";
 import { streamCardSnapshots } from "./card-changes";
 import { withDeadline } from "./deadline";
 
@@ -88,20 +97,239 @@ async function runBlockingTransaction(work: (client: Client) => Promise<void>): 
 
 describeIntegration("PostgreSQL card integration", { concurrent: false }, () => {
   beforeAll(async () => {
+    if (!new URL(connectionString!).pathname.endsWith("_test")) {
+      throw new Error("Use a disposable database ending in _test");
+    }
     pool = new Pool({ connectionString: connectionString!, ssl, max: 1 });
     for (const file of [
       "../../../migrations/0001_cards.sql",
+      "../../../migrations/0003_enrichment_analytics.sql",
       "../../../migrations/0004_card_kind.sql",
       "../../../migrations/0005_drop_card_links.sql",
       "../../../migrations/0006_managed_labels.sql",
+      "../../../migrations/0007_exploration_analytics.sql",
+      "../../../migrations/0009_memory_captures.sql",
     ]) {
       await pool.query(await readFile(new URL(file, import.meta.url), "utf8"));
     }
-    await pool.query("TRUNCATE cards CASCADE");
+    await pool.query("TRUNCATE cards, memory_capture_receipts CASCADE");
   });
 
   afterAll(async () => {
     await pool?.end();
+  });
+
+  it("commits once, exports exact pending Markdown without job state, then streams only the finished card", async () => {
+    const capture = {
+      id: crypto.randomUUID(),
+      body: "    code  \r\n\r\n\tSecond line 👋  ",
+      position: { x: 25, y: -70 },
+    };
+    expect(await Promise.all([saveCapture(capture), saveCapture(capture)])).toEqual([
+      "saved",
+      "saved",
+    ]);
+    expect(await saveCapture({ ...capture, body: "Different" })).toBe("changed");
+    expect(await listCards()).toEqual([]);
+    const lease = (await claimCapture())!;
+    expect(lease.input).toEqual(capture);
+    expect(await claimCapture()).toBeNull();
+    const snapshot = await getBoardSnapshot();
+    expect(snapshot.memories).toEqual([]);
+    expect(snapshot.pendingMemories).toEqual([
+      {
+        id: capture.id,
+        body: capture.body,
+        createdAt: expect.any(Date),
+        title: null,
+        kind: null,
+        tags: null,
+        topics: null,
+        sourceIds: null,
+      },
+    ]);
+
+    const controller = new AbortController();
+    const stream = streamCardSnapshots(listCards, controller.signal);
+    try {
+      expect(await nextSnapshot(stream)).toEqual([]);
+      expect(await nextSnapshot(stream)).toEqual([]);
+      expect(await publishCapture(lease)).toBe(true);
+      const capturedAt = snapshot.pendingMemories[0].createdAt.toISOString();
+      expect(await nextSnapshot(stream)).toMatchObject([
+        {
+          ...capture,
+          title: "code",
+          kind: "memory",
+          createdAt: capturedAt,
+          updatedAt: capturedAt,
+        },
+      ]);
+    } finally {
+      controller.abort();
+      await stream.return(undefined);
+    }
+    expect((await getBoardSnapshot()).pendingMemories).toEqual([]);
+    await updateCard(capture.id, { body: "Edited" });
+    expect(await saveCapture(capture)).toBe("saved");
+    expect(await publishCapture(lease)).toBe(false);
+    expect(await claimCapture()).toBeNull();
+    expect(await listCards()).toMatchObject([{ body: "Edited" }]);
+    await removeCard(capture.id);
+    expect(await saveCapture(capture)).toBe("unavailable");
+    expect(await claimCapture()).toBeNull();
+  });
+
+  it("recovers expired leases, fences stale retries and replies and falls back after a final crash", async () => {
+    const capture = {
+      id: crypto.randomUUID(),
+      body: "Idea body",
+      title: "My idea",
+      kind: "idea" as const,
+      tags: ["Project", "No such label"],
+      position: { x: 20, y: 30 },
+    };
+    await saveCapture(capture);
+    const first = (await claimCapture())!;
+    await retryCapture(first);
+    expect(await claimCapture()).toBeNull();
+    await pool.query(
+      "UPDATE memory_captures SET next_attempt_at = now(), captured_at = now() - interval '6 minutes'",
+    );
+    expect(await overdueCaptureCount()).toBe(1);
+    const second = (await claimCapture())!;
+    expect(second.attempts).toBe(2);
+    const expire = () =>
+      pool.query("UPDATE memory_captures SET lease_until = now() - interval '1 second'");
+    await expire();
+    expect(await publishCapture(second)).toBe(false);
+    const third = (await claimCapture())!;
+    expect(third.token).not.toBe(second.token);
+    await retryCapture(second);
+    expect(await publishCapture(second)).toBe(false);
+    expect(await claimCapture()).toBeNull();
+    await expire();
+    await expect(processNextCapture()).resolves.toBe(true);
+    expect(await listCards()).toMatchObject([{ ...capture, tags: ["Project"] }]);
+    expect(await publishCapture(third)).toBe(false);
+    expect(await overdueCaptureCount()).toBe(0);
+    await removeCard(capture.id);
+  });
+
+  it("publishes an idea and its save event once, without recording a review", async () => {
+    const runId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    await pool.query(
+      `INSERT INTO analytics_ai_exploration_runs
+      (id, session_id, operation, status, provider, model, selected_card_count, question_character_count)
+      VALUES ($1,$2,'reflection','started','test','test',1,0)`,
+      [runId, sessionId],
+    );
+    await saveCapture({
+      id,
+      body: "An idea",
+      title: "Keep me",
+      kind: "idea",
+      position: { x: 0, y: 0 },
+      exploration: { runId, sessionId, ideaIndex: 1, sourceCardCount: 1 },
+    });
+    const lease = (await claimCapture())!;
+    expect(await publishCapture(lease)).toBe(true);
+    expect(await publishCapture(lease)).toBe(false);
+    expect(
+      (
+        await pool.query(
+          "SELECT card_id, event FROM analytics_ai_exploration_events WHERE run_id=$1",
+          [runId],
+        )
+      ).rows,
+    ).toEqual([{ card_id: id, event: "idea_saved" }]);
+    expect(
+      (await pool.query("SELECT 1 FROM analytics_ai_enrichment_reviews WHERE card_id=$1", [id]))
+        .rows,
+    ).toEqual([]);
+    await removeCard(id);
+  });
+
+  it("publishes old metadata safely and preserves unpublishable Markdown without looping", async () => {
+    const capture = { id: crypto.randomUUID(), body: "Preserved", position: { x: 0, y: 0 } };
+    await saveCapture(capture);
+    await pool.query(`UPDATE memory_captures SET metadata = '{"oldField":true}'`);
+    expect(await processNextCapture()).toBe(true);
+    expect(await listCards()).toMatchObject([{ ...capture, title: "Preserved", kind: "memory" }]);
+    await removeCard(capture.id);
+    const conflict = { ...capture, id: crypto.randomUUID() };
+    await saveCapture(conflict);
+    await insertCard(input(conflict.id));
+    expect(await publishCapture((await claimCapture())!)).toBe(false);
+    expect(await claimCapture()).toBeNull();
+    expect((await getBoardSnapshot()).pendingMemories).toMatchObject([{ body: "Preserved" }]);
+    expect(await listCards()).toMatchObject([{ id: conflict.id, body: "Body" }]);
+    await pool.query("TRUNCATE cards, memory_capture_receipts CASCADE");
+  });
+
+  it("serializes publication with layout Apply even before the next snapshot arrives", async () => {
+    const before = await insertCard(input(crypto.randomUUID()));
+    const expected = [{ id: before.id, position: before.position }];
+    const proposed = [{ id: before.id, position: { x: 1000, y: 0 } }];
+    const capture = { id: crypto.randomUUID(), body: "Incoming", position: proposed[0].position };
+    await saveCapture(capture);
+    const lease = (await claimCapture())!;
+    const [published, applied] = await Promise.all([
+      publishCapture(lease),
+      updateCardPositions(proposed, expected),
+    ]);
+    expect(published).toBe(true);
+    const cards = await listCards();
+    expect(cards[0].position).toEqual(applied ? proposed[0].position : before.position);
+    expect(cards[1].position).not.toEqual(cards[0].position);
+    expect(await updateCardPositions(proposed, expected)).toBeNull();
+    await pool.query("TRUNCATE cards, memory_capture_receipts CASCADE");
+  });
+
+  it("rechecks label identities and places simultaneous publications without moving existing cards", async () => {
+    const { rows: labels } = await pool.query(
+      "INSERT INTO memory_labels (name, kind) VALUES ('Old area','tag'), ('Gone','topic') RETURNING id",
+    );
+    const anchor = await insertCard({
+      ...input(crypto.randomUUID()),
+      tags: ["Old area"],
+      position: { x: 4000, y: -200 },
+    });
+    const vocabulary = await listLabels();
+    const enrichment = {
+      vocabulary,
+      output: { title: "New", kind: "note" as const, tags: ["Old area"], topics: ["Gone"] },
+    };
+    const captures = Array.from({ length: 4 }, () => ({
+      id: crypto.randomUUID(),
+      body: "Text",
+      position: { x: 0, y: 0 },
+    }));
+    await Promise.all(captures.map(saveCapture));
+    const leases = await Promise.all(captures.map(() => claimCapture()));
+    expect(new Set(leases.map((lease) => lease!.input.id)).size).toBe(4);
+    await pool.query("UPDATE memory_labels SET name = 'Current', kind = 'topic' WHERE id = $1", [
+      labels[0].id,
+    ]);
+    await pool.query("DELETE FROM memory_labels WHERE id = $1", [labels[1].id]);
+    await pool.query("INSERT INTO memory_labels (name, kind) VALUES ('Gone','topic')");
+    expect(await Promise.all(leases.map((lease) => publishCapture(lease!, enrichment)))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    const cards = await listCards();
+    expect(cards.find(({ id }) => id === anchor.id)?.position).toEqual(anchor.position);
+    expect(new Set(cards.map(({ position }) => JSON.stringify(position))).size).toBe(5);
+    for (const card of cards) {
+      expect(card.position.x).toBeGreaterThan(3000);
+      expect(card.tags).toEqual([]);
+      expect(card.topics).toEqual(["Current"]);
+    }
+    await pool.query("DELETE FROM memory_labels WHERE name IN ('Current','Gone')");
   });
 
   it("canonicalizes managed labels and cascades rename, retype, and deletion to archived cards", async () => {

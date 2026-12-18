@@ -1,17 +1,17 @@
 # Guided Memory Placement
 
-## Current behavior
+## Capture and publication
 
-After saving a new card, open the full-board reorganization preview, including the new card and all existing active cards. Existing cards can move as the new content reshapes the board. The owner applies or cancels the layout; creation does not automatically persist the reorganization. If every position already matches the layout, report that the board is already organized.
+**Save** commits the Markdown and a fallback point at the current viewport center to PostgreSQL. It does not create a temporary card, ask for a review or reorganize the board. The editor closes after acknowledgement. Enrichment continues on the server even when the owner leaves.
 
-Before saving, place the new card in a collision-free slot near its most similar card, using weighted Jaccard similarity across normalized tags and topics. Topics have twice the weight of broad tags. This initial placement preserves existing positions so canceling the subsequent preview leaves the new card safely placed.
+The worker and MCP use `src/lib/server/placement.ts` and `findClusterPosition` in `src/lib/cluster-layout.ts`. Under the database placement lock, the server compares the new card to the current active cards. Weighted Jaccard similarity counts a shared topic twice as much as a broad tag. Search starts near the closest match, or at the capture point if no labels match, and expands until a slot is clear. Only the new card is inserted. Archived cards do not participate. No model is called to compute positions.
 
-**Reorganize** opens the same deterministic layout manually. Complete-link grouping requires every pair within a group to have at least 0.25 similarity, keeping bridge cards from joining unrelated groups. Groups are packed into compact islands, with card gaps starting at 24px and increasing as cohesion falls; separate islands have a 160px gap.
+The server cannot measure DOM nodes. It reserves 320px width and estimates height conservatively from the title, a capped Markdown area, labels and collapsed links. Expanding links or editing a published card can change its size; this never triggers a reflow. Manual reorganization uses Svelte Flow measurements where available, with a 320×220 fallback.
 
-Cancel restores the pre-preview positions and viewport while retaining a newly saved card. Apply persists only changed positions; failed persistence restores the confirmed board. Archived cards do not participate.
+The card appears through the normal live snapshot. `src/lib/board-controls.svelte.ts` correlates the latest successful capture only in the originating tab. After Svelte Flow measures the node, the tab pans once at its current zoom (instant with reduced motion). A dialog, active drag, viewport gesture or layout preview defers the pan. Other tabs and reloads just receive the card.
 
-Placement runs client-side in `src/lib/cluster-layout.ts`; the per-board model in `src/lib/board-controls.svelte.ts` coordinates creation, preview, cancellation, and persistence. `src/App.svelte` connects that model to Svelte Flow. Svelte Flow measurements are used when available, with a 320×220 fallback.
+## Manual reorganization
 
-## Future direction
+Only **Reorganize** starts a full-board preview. Complete-link grouping requires at least 0.25 similarity between every pair in a group, keeping bridge cards from joining unrelated groups. Groups are packed into compact islands. Card gaps start at 24px and increase as cohesion falls; separate islands have a 160px gap.
 
-Move placement primarily into the AI backend, with the owner steering organization through preferences. This is a direction to explore; the current layout is deterministic and client-side.
+Cancel discards proposals and restores the previous viewport. Apply writes only changed positions. A new, removed, archived, restored or moved card invalidates the preview: Apply is disabled until the owner cancels and starts a fresh preview. The server checks the reviewed positions and active IDs under the same placement lock before applying a batch, covering changes not yet seen by the tab. A failed write returns to the confirmed board.

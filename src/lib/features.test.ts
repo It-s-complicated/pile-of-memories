@@ -13,11 +13,7 @@ import {
   enrichmentResponseSchema,
   fallbackTitle,
 } from "./enrichment";
-import {
-  cardCreationProvenanceSchema,
-  compareTagFingerprints,
-  normalizeAnalyticsTags,
-} from "./enrichment-analytics";
+import { normalizeAnalyticsTags } from "./enrichment-analytics";
 import { canonicalizeLabels, labelInputSchema } from "./labels";
 import { parseMarkdown } from "./markdown";
 
@@ -352,36 +348,7 @@ describe("AI contracts", () => {
 });
 
 describe("enrichment analytics", () => {
-  it("canonicalizes tag comparisons and counts unique retained, removed, and added tags", () => {
+  it("canonicalizes tags before fingerprinting", () => {
     expect(normalizeAnalyticsTags([" CSS ", "css", "Job"])).toEqual(["css", "job"]);
-    expect(compareTagFingerprints(["css", "job", "css"], ["css", "new", "new"])).toEqual({
-      generatedTagCount: 2,
-      finalTagCount: 2,
-      retainedTagCount: 1,
-      removedTagCount: 1,
-      addedTagCount: 1,
-    });
-    expect(compareTagFingerprints([], [])).toEqual({
-      generatedTagCount: 0,
-      finalTagCount: 0,
-      retainedTagCount: 0,
-      removedTagCount: 0,
-      addedTagCount: 0,
-    });
-  });
-
-  it("validates bounded creation provenance", () => {
-    const valid = {
-      enrichmentAttemptId: "00000000-0000-4000-8000-000000000001",
-      resultSource: "cache",
-      reviewStartedAt: "2026-01-01T12:00:00.000Z",
-    };
-    expect(cardCreationProvenanceSchema.parse(valid)).toEqual(valid);
-    expect(
-      cardCreationProvenanceSchema.safeParse({ ...valid, resultSource: "manual" }).success,
-    ).toBe(false);
-    expect(
-      cardCreationProvenanceSchema.safeParse({ ...valid, privateTitle: "secret" }).success,
-    ).toBe(false);
   });
 });

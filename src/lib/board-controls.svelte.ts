@@ -4,18 +4,19 @@ import type { Viewport } from "@xyflow/svelte";
 import type { RemoteFormEnhanceInstance } from "$app/server";
 import { page } from "$app/state";
 import * as z from "zod";
-import type {
-  Card,
-  CardChanges,
-  CardInput,
-  CreateCardFormInput,
-  UpdateCardFormInput,
-} from "./card";
+import type { CaptureInput, Card, CardChanges, UpdateCardFormInput } from "./card";
 import { createCardCollection, openCardCache } from "./card-collection";
 import { setCardPersistence } from "./card-persistence";
-import { deleteCard, getLiveCards, updateCard, updateCardPositions } from "./cards.remote";
+import {
+  captureMemory,
+  deleteCard,
+  getLiveCards,
+  updateCard,
+  updateCardPositions,
+} from "./cards.remote";
 import { openCapture, closeCapture } from "./capture-navigation";
-import { DEFAULT_CARD_SIZE, findClusterPosition, reflowClusters } from "./cluster-layout";
+import { DEFAULT_CARD_SIZE, reflowClusters } from "./cluster-layout";
+import { showModal } from "./dialog";
 import { getErrorMessage } from "./errors";
 import type { IdeaDraft } from "./exploration";
 import { getLiveLabels } from "./labels.remote";
@@ -36,8 +37,13 @@ const storedViewportSchema = z.object({
 });
 type StoredViewport = z.infer<typeof storedViewportSchema>;
 type CardCache = Awaited<ReturnType<typeof createCardCollection>>;
+
+function matchesPosition(a: Card["position"], b: Card["position"]): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
 type ViewportController = {
-  center(x: number, y: number): void;
+  center(x: number, y: number, animate?: boolean): void;
   fit(): Promise<void>;
   restore(viewport: Viewport): Promise<void>;
 };
@@ -71,6 +77,8 @@ export type BoardControls = {
   readonly canEditBoard: boolean;
   readonly canReorganize: boolean;
   readonly savingLayout: boolean;
+  readonly layoutStale: boolean;
+  showCardDialog(dialog: HTMLDialogElement): () => void;
   openExploration(id: string): void;
   openList(): void;
   openArchive(): void;
@@ -102,8 +110,21 @@ export class BoardState implements BoardControls {
     this.#cache ? q.from({ card: this.#cache.collection }) : undefined,
   );
   #cards = $derived(this.#localCards.data ?? []);
-  #reorganizeSnapshot = $state.raw<MemoryNode[] | null>(null);
-  #reorganizeViewport = $state<Viewport>();
+  #layout = $state.raw<{
+    moves: Map<string, Card["position"]>;
+    before: Map<string, Card["position"]>;
+    viewport: Viewport;
+  }>();
+  // Preserve measurements across preview toggles. A content edit invalidates its entry.
+  #previewSizes = new Map<string, Pick<MemoryNode, "measured"> & { updatedAt: string }>();
+  #cardDialogs = $state(0);
+  dragging = $state(false);
+  moving = $state(false);
+  captureSaving = $state(false);
+  #captureSequence = 0;
+  #latestSaved = 0;
+  #revealId = $state<string>();
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   browseMode = $state(initialBrowseMode());
   cacheWarning = $state("");
@@ -112,7 +133,31 @@ export class BoardState implements BoardControls {
   labelsReady = $derived(this.labelsQuery.ready);
   activeCards = $derived(this.#cards.filter((card) => !card.archived));
   archivedCards = $derived(this.#cards.filter((card) => card.archived));
-  nodes = $derived<MemoryNode[]>(this.activeCards.map(cardToMemoryNode));
+  // A publication can occupy a proposed slot. Invalidate Apply instead of
+  // silently rearranging new cards or hiding one under an old preview.
+  layoutStale = $derived.by(() => {
+    const before = this.#layout?.before;
+    if (!before) return false;
+    return (
+      this.activeCards.length !== before.size ||
+      this.activeCards.some(({ id, position }) => {
+        const expected = before.get(id);
+        return !expected || !matchesPosition(position, expected);
+      })
+    );
+  });
+  // Overlay only reviewed moves on the live board. A new, removed or externally moved
+  // card must never be rolled back by Cancel or repositioned by Apply.
+  nodes = $derived<MemoryNode[]>(
+    this.activeCards.map((card) => {
+      const node = cardToMemoryNode(card);
+      const size = this.#previewSizes.get(card.id);
+      if (size?.updatedAt === card.updatedAt && size.measured) node.measured = { ...size.measured };
+      const move = this.layoutStale ? undefined : this.#layout?.moves.get(card.id);
+      if (move) node.position = { ...move };
+      return node;
+    }),
+  );
   viewport = $state<Viewport>({ x: 32, y: 32, zoom: 1 });
   viewportController = $state<ViewportController>();
   canvasWidth = $state(0);
@@ -123,7 +168,7 @@ export class BoardState implements BoardControls {
   boardReady = $derived(
     this.#localCards.isReady && (this.#cards.length > 0 || this.cardsQuery.ready),
   );
-  captureReady = $derived(this.boardReady && this.cardsQuery.ready && this.labelsReady);
+  memorySaved = $state(false);
   persistenceError = $state("");
   archiveOpen = $state(false);
   listOpen = $state(false);
@@ -134,7 +179,7 @@ export class BoardState implements BoardControls {
   archiveBusy = $derived(updateCard.pending > 0 || deleteCard.pending > 0);
   savingLayout = $derived(updateCardPositions.pending > 0);
   reorganizeStatus = $state("");
-  previewingLayout = $derived(!!this.#reorganizeSnapshot);
+  previewingLayout = $derived(!!this.#layout);
   archivedCount = $derived(this.archivedCards.length);
   canOpenMemories = $derived(this.boardReady && !this.previewingLayout);
   canEditBoard = $derived(!this.previewingLayout);
@@ -162,6 +207,7 @@ export class BoardState implements BoardControls {
     })();
     return () => {
       this.#stopped = true;
+      clearTimeout(this.#noticeTimer);
       this.#cancelReconnect();
       void this.#opening.then(() => this.#closeCache?.()).catch(console.error);
     };
@@ -176,6 +222,8 @@ export class BoardState implements BoardControls {
   }
 
   syncCards = (): void => {
+    // Defer reconciliation while Svelte Flow owns a drag's transient positions.
+    if (this.dragging) return;
     const snapshot = this.cardsQuery.current;
     const target = this.#cache;
     if (snapshot && target && !this.#stopped) {
@@ -219,9 +267,10 @@ export class BoardState implements BoardControls {
 
   private async savePositions(
     positions: Parameters<typeof updateCardPositions>[0]["positions"],
+    expectedBoard?: Parameters<typeof updateCardPositions>[0]["expectedBoard"],
   ): Promise<void> {
     this.requireOnline();
-    const cards = await updateCardPositions({ positions });
+    const cards = await updateCardPositions({ positions, expectedBoard });
     if (!this.#stopped) await this.cacheResult(this.#cache?.upsert(cards));
   }
 
@@ -367,43 +416,72 @@ export class BoardState implements BoardControls {
     }
   };
 
-  getCapturePosition = (draft: Pick<CardInput, "tags" | "topics">): CardInput["position"] => {
-    const openSpace = {
-      x:
-        (this.canvasWidth / 2 - this.viewport.x) / this.viewport.zoom - DEFAULT_CARD_SIZE.width / 2,
-      y:
-        (this.canvasHeight / 2 - this.viewport.y) / this.viewport.zoom -
-        DEFAULT_CARD_SIZE.height / 2,
-    };
-    return findClusterPosition(this.nodes, draft, openSpace);
+  addMemory = async (draft: Omit<CaptureInput, "position">): Promise<void> => {
+    this.requireOnline();
+    const sequence = ++this.#captureSequence;
+    const { id } = await captureMemory({
+      ...draft,
+      position: {
+        x:
+          (this.canvasWidth / 2 - this.viewport.x) / this.viewport.zoom -
+          DEFAULT_CARD_SIZE.width / 2,
+        y:
+          (this.canvasHeight / 2 - this.viewport.y) / this.viewport.zoom -
+          DEFAULT_CARD_SIZE.height / 2,
+      },
+    });
+    if (this.#stopped || sequence < this.#latestSaved) return;
+    this.#latestSaved = sequence;
+    this.#revealId = id;
+    if (!this.previewingLayout) this.reorganizeStatus = "";
+    this.memorySaved = true;
+    clearTimeout(this.#noticeTimer);
+    this.#noticeTimer = setTimeout(() => (this.memorySaved = false), 2500);
   };
 
-  addMemory = async (
-    form: RemoteFormEnhanceInstance<CreateCardFormInput, Card>,
-  ): Promise<boolean> => {
-    this.requireOnline();
-    if (!this.boardReady || !this.cardsQuery.ready)
-      throw new Error("The board is still loading. Please try again shortly.");
-    if (!(await form.submit().updates()) || !form.result) return false;
-    const saved = form.result;
-    if (!this.#stopped) await this.cacheResult(this.#cache?.upsert([saved]));
-    this.viewportController?.center(
-      saved.position.x + DEFAULT_CARD_SIZE.width / 2,
-      saved.position.y + DEFAULT_CARD_SIZE.height / 2,
+  showCardDialog = (dialog: HTMLDialogElement): (() => void) => {
+    const close = showModal(dialog);
+    this.#cardDialogs += 1;
+    return () => {
+      close();
+      this.#cardDialogs -= 1;
+    };
+  };
+
+  // The live snapshot can precede the command response. Wait for both, and for
+  // Svelte Flow to measure the published node, without ever staging a local card.
+  revealCapture = (): void => {
+    const id = this.#revealId;
+    if (
+      !id ||
+      this.#stopped ||
+      this.previewingLayout ||
+      this.#cardDialogs ||
+      this.dragging ||
+      this.moving ||
+      this.captureSaving ||
+      this.captureOpen ||
+      this.explorationSeedId ||
+      this.listOpen ||
+      this.archiveOpen ||
+      this.labelsOpen ||
+      (page.shallow?.url ?? page.url).searchParams.get("memory")
+    )
+      return;
+    const node = this.nodes.find((node) => node.id === id);
+    if (!node?.measured?.width || !node.measured.height || !this.viewportController) return;
+    this.#revealId = undefined;
+    this.viewportController.center(
+      node.position.x + node.measured.width / 2,
+      node.position.y + node.measured.height / 2,
+      true,
     );
-    await tick();
-    // Include the confirmed card even if the local cache could not be updated.
-    if (!this.nodes.some(({ id }) => id === saved.id)) {
-      this.nodes = [...this.nodes, cardToMemoryNode(saved)];
-      await tick();
-    }
-    await this.previewLayout();
-    return true;
   };
 
   saveMovedCards = async ({ nodes: movedNodes }: { nodes: MemoryNode[] }): Promise<void> => {
     this.persistenceError = "";
     this.reorganizeStatus = "";
+    this.dragging = false;
     try {
       await this.savePositions(movedNodes.map(({ id, position }) => ({ id, position })));
     } catch (error) {
@@ -415,64 +493,58 @@ export class BoardState implements BoardControls {
 
   previewLayout = async (): Promise<void> => {
     this.persistenceError = "";
+    if (!this.canReorganize) return;
+    const moves = new Map<string, Card["position"]>();
+    const current = new Map(this.nodes.map(({ id, position }) => [id, { ...position }]));
     const preview = reflowClusters(this.nodes);
-    const currentPositions = new Map(this.nodes.map(({ id, position }) => [id, position]));
-    if (
-      preview.every(({ id, position }) => {
-        const current = currentPositions.get(id);
-        return current?.x === position.x && current.y === position.y;
-      })
-    ) {
+    for (const node of preview) {
+      const before = current.get(node.id)!;
+      if (!matchesPosition(before, node.position)) {
+        moves.set(node.id, { ...node.position });
+      }
+    }
+    if (!moves.size) {
       this.reorganizeStatus = "The board is already organized by similarity.";
       return;
     }
-    this.#reorganizeSnapshot = this.nodes.map((node) => ({
-      ...node,
-      position: { ...node.position },
-    }));
-    this.#reorganizeViewport = { ...this.viewport };
-    this.nodes = preview;
+    this.#previewSizes = new Map(
+      this.nodes.map(({ id, data, measured }) => [id, { updatedAt: data.updatedAt, measured }]),
+    );
+    this.#layout = { moves, before: current, viewport: { ...this.viewport } };
     this.reorganizeStatus = "Previewing related memories. Apply or cancel.";
     await tick();
     await this.viewportController?.fit();
   };
 
   cancelLayout = async (): Promise<void> => {
-    if (!this.#reorganizeSnapshot) return;
-    const previousViewport = this.#reorganizeViewport;
-    this.nodes = this.#reorganizeSnapshot;
-    this.#reorganizeSnapshot = null;
-    this.#reorganizeViewport = undefined;
+    if (!this.#layout) return;
+    // Keep reveal deferred until the previous viewport has actually been restored.
+    await this.viewportController?.restore(this.#layout.viewport);
+    this.#layout = undefined;
     this.reorganizeStatus = "";
-    await tick();
-    if (previousViewport) await this.viewportController?.restore(previousViewport);
   };
 
   applyLayout = async (): Promise<void> => {
-    if (!this.#reorganizeSnapshot) return;
-    const previousPositions = new Map(
-      this.#reorganizeSnapshot.map(({ id, position }) => [id, position]),
-    );
-    const positions = this.nodes.flatMap(({ id, position }) => {
-      const previous = previousPositions.get(id);
-      return previous?.x === position.x && previous.y === position.y ? [] : [{ id, position }];
-    });
+    if (!this.#layout) return;
+    if (this.layoutStale) return;
+    const { moves, before } = this.#layout;
+    const positions = Array.from(moves, ([id, position]) => ({ id, position }));
+    const expectedBoard = Array.from(before, ([id, position]) => ({ id, position }));
     this.persistenceError = "";
     try {
-      await this.savePositions(positions);
-      this.#reorganizeSnapshot = null;
-      this.#reorganizeViewport = undefined;
+      await this.savePositions(positions, expectedBoard);
+      this.#layout = undefined;
       this.reorganizeStatus = "";
       this.saveViewport(undefined, this.viewport);
     } catch (error) {
       this.persistenceError = getErrorMessage(error);
       await this.cancelLayout();
-      this.nodes = this.activeCards.map(cardToMemoryNode);
       void this.cardsQuery.reconnect().catch(() => {});
     }
   };
 
   saveViewport = (_event: unknown, nextViewport: Viewport): void => {
+    this.moving = false;
     if (this.previewingLayout) return;
     const stored = {
       cx: (this.canvasWidth / 2 - nextViewport.x) / nextViewport.zoom,

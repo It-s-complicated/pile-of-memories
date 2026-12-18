@@ -16,12 +16,12 @@ A private spatial memory board for capturing, clustering, and revisiting persona
 
 ## Positioning
 
-Organization reflects card content through tags and topics. AI suggests metadata; a deterministic client-side layout groups related cards. The owner reviews layout changes and can currently drag cards in Arrange mode.
+Organization reflects card content through tags and topics. AI fills in missing metadata after saving; the server places each new card deterministically. The owner reviews full-board layout changes and can currently drag cards in Arrange mode.
 
 ## Operating Context
 
 - Single-user, private instance protected by Better Auth with Pocket ID (OpenID Connect, passkeys); only the configured approved account can access the board, exports, and remote functions.
-- Capture is description-first: the owner writes text, AI suggests title and tags (editable).
+- Capture is description-first: Save commits the Markdown, closes the editor and confirms “Memory saved”. Background work survives leaving the app. A failed save keeps the draft open.
 - Installed Android sharing prefills normal memory capture with text and links. Incoming content survives sign-in in the URL; once capture opens, it follows the same temporary editing and saving flow as any new memory.
 - Cards are read as Markdown and edited (title, text, tags, derived links) in one dialog.
 - Runs on SvelteKit + Svelte Flow canvas, self-hosted PostgreSQL on Coolify with `LISTEN/NOTIFY` live snapshots and a TanStack DB browser cache backed by SQLite.
@@ -31,11 +31,11 @@ Organization reflects card content through tags and topics. AI suggests metadata
 
 - Memory cards are Svelte Flow nodes (`type === "memory"`) persisted in PostgreSQL; positions stored per card.
 - Cluster grouping uses weighted tag/topic similarity and complete-link grouping; shared topics carry more weight than broad tags. See [GUIDED_MEMORY_PLACEMENT.md](GUIDED_MEMORY_PLACEMENT.md) for the accepted placement and layout behavior.
-- Saving a new card opens the full-board reorganization preview. **Reorganize** opens the same preview manually; cancel restores the snapshot while retaining a newly saved card, and apply persists only changed positions.
-- Placement is deterministic and client-side. Background cluster names are centered behind their largest matching group, as recorded in [DESIGN.md](DESIGN.md).
+- Only finished cards enter the live board, lists and browser cache. The originating tab pans to the latest capture at its current zoom once the card is measured, deferring while a dialog or preview is open. Other tabs and reloads do not follow it.
+- Automatic placement never moves existing cards. Only **Reorganize** starts a full-board preview; cancel discards proposed moves and apply persists reviewed changes. Background cluster names are centered behind their largest matching group, as recorded in [DESIGN.md](DESIGN.md).
 - Markdown is an important, near-term-binding format for card bodies.
-- Selecting an exploration idea opens review and enriches tags/topics immediately while reusing its title and type. Source-card context clarifies generic idea wording; labels still describe the idea itself rather than being inherited automatically. Private analytics connect exploration operations, draft selection/cancellation, enrichment, and successful saves without retaining card or question text.
-- **Explore** starts from an existing card. TypeSafe ranks a bounded set of related cards by usefulness, including other perspectives and counterpoints. The owner chooses up to eight source cards and an optional question; TanStack AI generates observations, new ideas, and follow-up questions with source references. Ideas can be reviewed and saved through normal capture, with source links in their Markdown. Exploration sessions are temporary; existing cards and positions change only through the normal editing and saving flows.
+- Selecting an exploration idea opens capture with its editable title and type. Saving queues enrichment with the supplied metadata. Source-card context clarifies generic idea wording; labels still describe the idea itself rather than being inherited automatically. Private analytics connect exploration operations, draft selection/cancellation, enrichment, and successful saves without retaining card or question text.
+- **Explore** starts from an existing card. TypeSafe ranks a bounded set of related cards by usefulness, including other perspectives and counterpoints. The owner chooses up to eight source cards and an optional question; TanStack AI generates observations, new ideas, and follow-up questions with source references. Ideas can be edited and saved through normal capture, with source links in their Markdown. Exploration sessions are temporary; existing cards and positions change only through the normal editing and saving flows.
 - Live updates stream complete snapshots after Postgres invalidations; the configured deployment adapter and hosting runtime must support persistent streams, unbuffered SSE, and `Cache-Control: no-store`. Writes require a connection; there is no offline write queue.
 - Zod schemas with inferred types are preferred over hand-written validators.
 - Changes stay small and app-shaped; Svelte Flow APIs are preferred over custom canvas code.
@@ -58,7 +58,7 @@ Organization reflects card content through tags and topics. AI suggests metadata
 
 ## Product Principles
 
-1. **Content guides organization; the owner steers.** Tags and topics drive layout, and the owner reviews the full-board preview. Backend-driven placement is a future direction; direct drag placement is provisional.
+1. **Content guides organization; the owner steers.** Tags and topics drive layout, and the owner reviews the full-board preview. Direct drag placement is provisional.
 2. **Capture is cheap, revisiting is the point.** Description-first entry with AI-suggested metadata; the board must invite rearrangement and return visits.
 3. **Personal, not a product.** One user, no growth features, no public surface — optimize for the owner's daily use, not for onboarding strangers.
 4. **Markdown is the memory format.** Card bodies are authored and read as Markdown.

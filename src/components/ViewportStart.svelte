@@ -9,8 +9,13 @@
   let { stored }: Props = $props();
   const { fitView, getZoom, setCenter, setViewport } = useSvelteFlow();
 
-  export function center(x: number, y: number): void {
-    void setCenter(x, y, { zoom: getZoom() });
+  export function center(x: number, y: number, animate = false): void {
+    // Linear interpolation keeps zoom fixed even on long pans across the board.
+    void setCenter(x, y, {
+      zoom: getZoom(),
+      duration: !animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420,
+      interpolate: "linear",
+    });
   }
 
   export async function fit(): Promise<void> {

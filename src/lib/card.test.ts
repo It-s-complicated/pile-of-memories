@@ -3,13 +3,12 @@ import {
   cardChangesSchema,
   cardIdSchema,
   cardInputSchema,
-  createCardFormSchema,
+  captureInputSchema,
   updateCardFormSchema,
   deleteCardCommandSchema,
   memoryListSettingsSchema,
   sortAndFilterCards,
   type Card,
-  type CreateCardFormInput,
   updateCardCommandSchema,
   updateCardPositionsCommandSchema,
 } from "./card";
@@ -50,70 +49,35 @@ describe("card creation validation", () => {
     expect(cardInputSchema.safeParse(input).success).toBe(false);
   });
 
-  it("validates the remote creation envelope without trusting extra fields", () => {
-    const creation = {
-      enrichmentAttemptId: "00000000-0000-4000-8000-000000000002",
-      resultSource: "ai",
-      reviewStartedAt: "2026-01-01T12:00:00.000Z",
-    };
-
-    expect(createCardFormSchema.safeParse({ card: validCard, creation }).success).toBe(true);
-    expect(
-      createCardFormSchema.safeParse({ card: validCard, creation, generatedTitle: "private" })
-        .success,
-    ).toBe(false);
-    expect(
-      createCardFormSchema.safeParse({ card: { ...validCard, privateField: "nope" }, creation })
-        .success,
-    ).toBe(false);
-    expect(
-      createCardFormSchema.safeParse({
-        card: validCard,
-        creation: { ...creation, privateField: "nope" },
-      }).success,
-    ).toBe(false);
+  it("accepts only capture fields and preserves the exact Markdown", () => {
+    const input = { id: CARD_ID, position: validCard.position, body: "    code  \n" };
+    expect(captureInputSchema.parse(input)).toEqual(input);
     expect(cardIdSchema.safeParse(CARD_ID).success).toBe(true);
-    expect(cardIdSchema.safeParse("not-a-card-id").success).toBe(false);
-  });
-});
-
-describe("card forms", () => {
-  it.each([
-    { resultSource: "manual" },
-    { resultSource: "ai", enrichmentAttemptId: "not-a-uuid" },
-    { resultSource: "fallback", reviewStartedAt: "not-a-datetime" },
-  ])("rejects invalid creation provenance %j", (creation) => {
-    expect(createCardFormSchema.safeParse({ card: validCard, creation }).success).toBe(false);
-  });
-
-  it.each(["tags", "topics"] as const)("rejects invalid %s in creation forms", (field) => {
-    expect(
-      createCardFormSchema.safeParse({ card: { ...validCard, [field]: ["x".repeat(41)] } }).success,
-    ).toBe(false);
-    expect(createCardFormSchema.safeParse({ card: { ...validCard, [field]: [" "] } }).success).toBe(
-      false,
-    );
-  });
-
-  it("normalizes omitted HTML controls without weakening validation", () => {
-    const { archived: _archived, tags: _tags, topics: _topics, kind: _kind, ...card } = validCard;
-    expect(
-      createCardFormSchema.parse({ card, creation: { resultSource: "fallback" } }),
-    ).toMatchObject({
-      card: { kind: "memory", archived: false, tags: [], topics: [] },
-      creation: { enrichmentAttemptId: null, resultSource: "fallback" },
-    });
-    const input = { card } satisfies CreateCardFormInput;
-    expect(createCardFormSchema.parse(input)).not.toHaveProperty("creation");
+    for (const change of [
+      { id: "invalid" },
+      { body: "  " },
+      { body: "x".repeat(8001) },
+      { body: "\0" },
+      { title: " " },
+      { title: "\0" },
+      { tags: ["\ud800"] },
+      { topics: ["\0"] },
+      { tags: [" "] },
+      { topics: ["x".repeat(41)] },
+      { position: { x: Infinity, y: 0 } },
+      { sourceIds: ["unknown"] },
+      { attempts: 1 },
+      { archived: false },
+      { creation: { resultSource: "ai" } },
+    ]) {
+      expect(captureInputSchema.safeParse({ ...input, ...change }).success).toBe(false);
+    }
     const tags = Array.from({ length: 101 }, (_, index) => `Tag ${index}`);
     const topics = Array.from({ length: 100 }, (_, index) => `Topic ${index}`);
-    expect(createCardFormSchema.safeParse({ card: { ...card, tags, topics } }).success).toBe(false);
+    expect(captureInputSchema.safeParse({ ...input, tags, topics }).success).toBe(false);
     expect(updateCardFormSchema.safeParse({ id: CARD_ID, changes: { tags, topics } }).success).toBe(
       false,
     );
-    expect(
-      createCardFormSchema.safeParse({ card: { ...card, position: { x: NaN, y: 0 } } }).success,
-    ).toBe(false);
   });
 });
 

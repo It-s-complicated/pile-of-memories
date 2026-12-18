@@ -1,5 +1,4 @@
 import * as z from "zod";
-import { cardCreationProvenanceSchema } from "./enrichment-analytics";
 import { explorationOriginSchema } from "./exploration-analytics";
 import { labelsSchema, MAX_LABELS } from "./labels";
 import { httpUrlSchema } from "./markdown";
@@ -103,28 +102,31 @@ export const cardChangesSchema = z
 
 export type CardChanges = z.infer<typeof cardChangesSchema>;
 
-const createCardDefaults = {
-  archived: z.boolean().default(false),
-  tags: labelsSchema.default([]),
-  topics: labelsSchema.default([]),
-};
+function validDatabaseText(value: string) {
+  return !value.includes("\0") && value.isWellFormed();
+}
 
-export const createCardFormSchema = z
-  .object({
-    // @ts-expect-error Zod safeExtend rejects wider default inputs; outputs and refinements stay intact.
-    card: cardInputSchema.safeExtend(createCardDefaults),
+export const captureInputSchema = z
+  .strictObject({
+    id: cardIdSchema,
+    // Preserve Markdown indentation, line breaks and trailing spaces verbatim.
+    body: z
+      .string()
+      .max(8000)
+      .refine((body) => !!body.trim() && validDatabaseText(body)),
+    position: positionSchema,
+    title: z.string().trim().min(1).max(80).refine(validDatabaseText).optional(),
+    kind: cardKindSchema.optional(),
+    tags: labelsSchema.refine((labels) => labels.every(validDatabaseText)).optional(),
+    topics: labelsSchema.refine((labels) => labels.every(validDatabaseText)).optional(),
+    sourceIds: z.array(cardIdSchema).max(8).optional(),
     exploration: explorationOriginSchema.optional(),
-    creation: cardCreationProvenanceSchema
-      .extend({
-        enrichmentAttemptId: cardCreationProvenanceSchema.shape.enrichmentAttemptId
-          .unwrap()
-          .optional()
-          .transform((attemptId) => attemptId ?? null),
-      })
-      .optional(),
   })
-  .strict();
-export type CreateCardFormInput = z.input<typeof createCardFormSchema>;
+  .refine(({ tags, topics }) => (tags?.length ?? 0) + (topics?.length ?? 0) <= MAX_LABELS, {
+    message: "Too many labels",
+    path: ["tags"],
+  });
+export type CaptureInput = z.infer<typeof captureInputSchema>;
 
 export const updateCardCommandSchema = z
   .object({
@@ -148,6 +150,7 @@ const cardPositionUpdateSchema = z.object({ id: cardIdSchema, position: position
 export const updateCardPositionsCommandSchema = z
   .object({
     positions: z.array(cardPositionUpdateSchema).min(1),
+    expectedBoard: z.array(cardPositionUpdateSchema).min(1).optional(),
   })
   .strict()
   .refine(({ positions }) => new Set(positions.map(({ id }) => id)).size === positions.length, {

@@ -2,7 +2,7 @@ import { command, form, getRequestEvent, query } from "$app/server";
 import * as z from "zod";
 import { error } from "@sveltejs/kit";
 import {
-  createCardFormSchema,
+  captureInputSchema,
   updateCardFormSchema,
   type CardChanges,
   deleteCardCommandSchema,
@@ -10,19 +10,13 @@ import {
   updateCardPositionsCommandSchema,
 } from "#lib/card.js";
 import {
-  insertCard as insertCardInDatabase,
   listCards,
-  recordEnrichmentReview,
-  recordExplorationEvent,
   removeCard as removeCardFromDatabase,
   updateCard as updateCardInDatabase,
   updateCardPositions as updateCardPositionsInDatabase,
 } from "#lib/server/database.js";
 import { streamCardSnapshots } from "#lib/server/card-changes.js";
-import {
-  buildReviewAnalyticsJob,
-  reportAnalyticsFailure,
-} from "#lib/server/enrichment-analytics.js";
+import { saveCapture } from "#lib/server/captures.js";
 import { requirePrivateBoard } from "#lib/server/private-board.js";
 
 function databaseUnavailable(): never {
@@ -51,32 +45,17 @@ export const getLiveCards = query.live(async function* () {
   }
 });
 
-export const createCard = form(createCardFormSchema, async (input) => {
+export const captureMemory = command(captureInputSchema, async (input) => {
   requirePrivateBoard();
-
-  const card = await insertCardInDatabase(input.card).catch(databaseFailure);
-
-  if (input.exploration) {
-    await recordExplorationEvent({
-      sessionId: input.exploration.sessionId,
-      runId: input.exploration.runId,
-      ideaIndex: input.exploration.ideaIndex,
-      selectedCardCount: input.exploration.sourceCardCount,
-      event: "idea_saved",
-      cardId: card.id,
-    }).catch(() => reportAnalyticsFailure("exploration_idea_saved"));
-  }
-
-  if (input.creation) {
-    try {
-      const job = buildReviewAnalyticsJob(card, input.creation);
-      void recordEnrichmentReview(job).catch(() => reportAnalyticsFailure("record_review"));
-    } catch {
-      reportAnalyticsFailure("build_review");
-    }
-  }
-
-  return card;
+  const saved = await saveCapture(input).catch(databaseFailure);
+  if (saved === "unavailable")
+    error(
+      410,
+      "The original memory is no longer available. Save this draft as a new memory instead.",
+    );
+  if (saved === "changed")
+    error(409, "An earlier version was saved. You can save this edited draft as a new memory.");
+  return { id: input.id };
 });
 
 async function persistCardChanges(id: string, changes: CardChanges) {
@@ -97,10 +76,14 @@ export const updateCard = command(updateCardCommandSchema, async ({ id, changes 
 
 export const updateCardPositions = command(
   updateCardPositionsCommandSchema,
-  async ({ positions }) => {
+  async ({ positions, expectedBoard }) => {
     requirePrivateBoard();
 
-    const cards = await updateCardPositionsInDatabase(positions).catch(databaseUnavailable);
+    const cards = await updateCardPositionsInDatabase(positions, expectedBoard).catch(
+      databaseUnavailable,
+    );
+    if (!cards && expectedBoard)
+      error(409, "Board changed. Reorganize again to preview the current layout.");
 
     if (!cards) error(404, "Card not found");
     return cards;

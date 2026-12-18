@@ -11,6 +11,7 @@ views, row-level security, and grants. `migrations/0004_card_kind.sql` adds the 
 distinguishes generated titles from titles supplied by an exploration draft.
 `migrations/0008_refine_tag_descriptions.sql` narrows the four default broad tags to the owner's
 intended meanings, updating only descriptions that still match the original defaults.
+`migrations/0009_memory_captures.sql` separates accepted Markdown from published cards.
 Run all migrations with `vp run db:migrate` before starting the application. Runtime application
 code never creates or alters schema.
 
@@ -22,6 +23,25 @@ by `created_at, id`; links are re-derived from the Markdown body.
 The `cards_changed` trigger publishes an empty payload only after a transaction commits. It is an
 invalidation signal: application processes re-read the table rather than treating notifications as
 card data or event history. The label catalog publishes on the same channel.
+
+## Saved captures
+
+`memory_captures` holds private Markdown, supplied metadata and source/exploration context, managed
+label IDs, a fallback point and the capture time. It is not part of live snapshots. Export reads a
+projection of pending content in the same repeatable-read transaction as cards and labels.
+`memory_capture_receipts` reserves each client UUID and an HMAC-SHA-256 digest of the normalized request
+(including the UUID, excluding the viewport). A matching retry is acknowledged even after publication
+or edits. Permanent card deletion clears the digest but retains the UUID to prevent resurrection.
+Both tables use row-level security and revoke public access.
+
+A row is queued when its lease is null. A single committed `SKIP LOCKED` claim increments attempts
+and issues a fresh UUID token and a 90-second lease. Retry scheduling and publication require that
+unexpired token. Enrichment runs outside the transaction. Publication takes the placement lock,
+resolves surviving label IDs under row locks and computes a position from the current board.
+Unknown or deleted labels are omitted; supplied labels precede suggestions. One
+statement deletes the fenced capture and inserts its card, preserving both the original Markdown and
+capture time. The existing card trigger invalidates snapshots on commit. Failure rolls back both
+changes; another instance can reclaim an expired lease.
 
 ## Managed vocabulary
 
@@ -47,7 +67,7 @@ and revokes `PUBLIC` access; app remote functions require the approved session.
 model, outcome, latency, token usage, context/result counts, and a safe error category.
 `analytics_ai_exploration_events` records opening/closing, card inclusion/removal, draft selection,
 draft cancellation, and successful saves. Saves are recorded by the server only after card
-persistence succeeds; client telemetry cannot report a successful save. A saved card is counted
+insertion succeeds, within the publication transaction; client telemetry cannot report a successful save. A saved card is counted
 once. Session/run IDs connect a reflection, its draft enrichment, and the eventual saved card.
 
 Analytics retain counts and identifiers, without question text, card bodies, generated ideas, or
@@ -57,4 +77,5 @@ Telemetry failures are logged without blocking the interaction.
 `analytics_ai_exploration_daily` summarizes operation outcomes, latency, and usage.
 `analytics_ai_exploration_funnel` summarizes each session's card additions, drafts, cancellations,
 and saves. Enrichment attempts record `title_source` and optional exploration session/run IDs;
-supplied titles are excluded from generated-title acceptance rates.
+supplied titles are excluded from generated-title acceptance rates. Automated captures record
+enrichment attempts, never reviews or inferred user acceptance. Historical reviews remain intact.

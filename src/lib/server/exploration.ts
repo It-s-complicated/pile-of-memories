@@ -59,6 +59,7 @@ export async function suggestRelatedCards(
     onUsage?.({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });
     return { suggestions: [], scannedCount: 0, totalCount };
   }
+  if (!TYPESAFE_API_KEY) throw new Error("Missing classification credentials");
   const answers = await decide({
     adapter: createTypesafeDecider(LABEL_MODEL, TYPESAFE_API_KEY),
     middleware: [{ name: "related-card-usage", onUsage: (_context, usage) => onUsage?.(usage) }],
@@ -127,6 +128,7 @@ export async function generateReflection(
   abortController: AbortController,
   onUsage?: (usage: TokenUsage) => void,
 ): Promise<Reflection> {
+  if (!OPENCODE_API_KEY) throw new Error("Missing reflection credentials");
   const threadId = generateMessageId();
   const provider = openaiCompatible({
     name: "opencode-zen",

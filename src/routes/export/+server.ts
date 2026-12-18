@@ -7,8 +7,9 @@ export async function GET(): Promise<Response> {
 
   let memories;
   let vocabulary;
+  let pendingMemories;
   try {
-    ({ memories, vocabulary } = await getBoardSnapshot());
+    ({ memories, vocabulary, pendingMemories } = await getBoardSnapshot());
   } catch {
     error(503, "Could not export memories. Please try again.");
   }
@@ -17,7 +18,8 @@ export async function GET(): Promise<Response> {
   return new Response(
     JSON.stringify(
       {
-        version: 2,
+        version: 3,
+        pendingMemories,
         exportedAt,
         memories,
         labels: vocabulary.map(({ id, name, kind, description }) => ({

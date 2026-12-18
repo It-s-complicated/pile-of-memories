@@ -1,4 +1,5 @@
 import { building } from "$app/env";
+import { startCaptureWorker } from "#lib/server/capture-worker.js";
 import type { Handle } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import { auth, isApprovedUser } from "#lib/server/auth.js";
@@ -6,6 +7,11 @@ import {
   PROTECTED_RESOURCE_METADATA_PATHS,
   protectedResourceMetadataResponse,
 } from "#lib/server/mcp-auth.js";
+
+// adapter-node initializes the server at process startup, independent of requests.
+export function init() {
+  if (!building) startCaptureWorker();
+}
 
 const boardHandle: Handle = async ({ event, resolve }) => {
   event.locals.session = null;

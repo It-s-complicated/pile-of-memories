@@ -33,7 +33,6 @@ import type {
   EnrichmentAttemptSucceeded,
   EnrichmentUsage,
 } from "#lib/enrichment-analytics.js";
-import { findClusterPosition } from "#lib/cluster-layout.js";
 import {
   labelInputSchema,
   labelKindSchema,
@@ -73,6 +72,7 @@ import {
   type EnrichmentExecution,
 } from "./enrichment.js";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-auth.js";
+import { placeMemory } from "./placement.js";
 
 const DEFAULT_NEARBY_LIMIT = 5;
 const MAX_ENRICHMENT_SOURCES = 8;
@@ -451,17 +451,6 @@ function attachMemoryContext(
       nearbyMemories: findNearbyMemories(card, allCards, origin, nearbyLimit),
     }),
   };
-}
-
-function computeNextPosition(existingCards: Card[], tags: string[], topics: string[]) {
-  const activeNodes = existingCards
-    .filter((card) => !card.archived)
-    .map((card) => ({
-      id: card.id,
-      position: card.position,
-      data: { tags: card.tags, topics: card.topics },
-    }));
-  return findClusterPosition(activeNodes, { tags, topics }, { x: 0, y: 0 });
 }
 
 function createMutex() {
@@ -974,13 +963,9 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
         if (args.position !== undefined) {
           created = await insertCard(parsed.data);
         } else {
-          const { position: _placeholder, ...cardWithoutPosition } = parsed.data;
+          const { position, ...cardWithoutPosition } = parsed.data;
           created = await insertAutoPlacedCard(cardWithoutPosition, (existingCards) =>
-            computeNextPosition(
-              existingCards,
-              cardWithoutPosition.tags,
-              cardWithoutPosition.topics,
-            ),
+            placeMemory(existingCards, cardWithoutPosition, position),
           );
         }
         return jsonTextResult({

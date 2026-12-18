@@ -11,20 +11,8 @@ export const ENRICHMENT_ERROR_CODES = [
 ] as const;
 
 export const enrichmentErrorCodeSchema = z.enum(ENRICHMENT_ERROR_CODES);
-export const enrichmentResultSourceSchema = z.enum(["ai", "cache", "fallback"]);
 
 export type EnrichmentErrorCode = z.infer<typeof enrichmentErrorCodeSchema>;
-export type EnrichmentResultSource = z.infer<typeof enrichmentResultSourceSchema>;
-
-export const cardCreationProvenanceSchema = z
-  .object({
-    enrichmentAttemptId: z.uuidv4().nullable(),
-    resultSource: enrichmentResultSourceSchema,
-    reviewStartedAt: z.iso.datetime({ offset: true }).optional(),
-  })
-  .strict();
-
-export type CardCreationProvenance = z.infer<typeof cardCreationProvenanceSchema>;
 
 export const enrichmentUsageSchema = z
   .object({
@@ -65,42 +53,6 @@ export type EnrichmentAttemptFailed = EnrichmentAttemptCompleted & {
   errorCode: EnrichmentErrorCode;
 };
 
-export type EnrichmentReviewJob = Readonly<{
-  id: string;
-  attemptId: string | null;
-  cardId: string;
-  resultSource: EnrichmentResultSource;
-  finalTitleFingerprint: string | null;
-  finalTagFingerprints: readonly string[] | null;
-  finalTagCount: number;
-  reviewDurationMs: number | null;
-}>;
-
-export type TagReviewMetrics = {
-  generatedTagCount: number;
-  finalTagCount: number;
-  retainedTagCount: number;
-  removedTagCount: number;
-  addedTagCount: number;
-};
-
 export function normalizeAnalyticsTags(labels: string[]): string[] {
   return canonicalizeLabels(labels).map((label) => label.toLowerCase());
-}
-
-export function compareTagFingerprints(
-  generatedFingerprints: readonly string[],
-  finalFingerprints: readonly string[],
-): TagReviewMetrics {
-  const generated = new Set(generatedFingerprints);
-  const final = new Set(finalFingerprints);
-  const retainedTagCount = generated.intersection(final).size;
-
-  return {
-    generatedTagCount: generated.size,
-    finalTagCount: final.size,
-    retainedTagCount,
-    removedTagCount: generated.size - retainedTagCount,
-    addedTagCount: final.size - retainedTagCount,
-  };
 }

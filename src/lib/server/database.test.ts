@@ -51,14 +51,20 @@ it("reads export cards and vocabulary on the same repeatable-read connection", a
     .mockResolvedValueOnce({ rows: [] }) // BEGIN
     .mockResolvedValueOnce({ rows: [] }) // cards
     .mockResolvedValueOnce({ rows: [label] }) // memory_labels
+    .mockResolvedValueOnce({ rows: [] }) // pending memories
     .mockResolvedValueOnce({ rows: [] }); // COMMIT
   poolConnect.mockResolvedValueOnce(client);
 
-  await expect(getBoardSnapshot()).resolves.toEqual({ memories: [], vocabulary: [label] });
+  await expect(getBoardSnapshot()).resolves.toEqual({
+    memories: [],
+    vocabulary: [label],
+    pendingMemories: [],
+  });
   expect(client.query.mock.calls.map(([text]) => text)).toEqual([
     "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
     expect.stringContaining("FROM cards"),
     expect.stringContaining("FROM memory_labels"),
+    expect.stringContaining("FROM memory_captures"),
     "COMMIT",
   ]);
   expect(client.release).toHaveBeenCalledOnce();
@@ -129,17 +135,21 @@ it("writes only card content and derives links from returned Markdown", async ()
   };
   poolQuery.mockResolvedValue({ rows: [row] });
 
+  const client = createMockClient();
+  client.query.mockResolvedValue({ rows: [row] });
+  poolConnect.mockResolvedValueOnce(client);
   expect((await insertCard(input)).links).toEqual(["https://example.com"]);
-  expect(poolQuery.mock.calls[0][0]).not.toMatch(/\blinks\b/);
+  expect(client.query.mock.calls[2][0]).not.toMatch(/\blinks\b/);
   expect((await listCards())[0].links).toEqual(["https://example.com"]);
 
   row.body = "No links";
-  poolQuery.mockClear();
+  client.query.mockClear();
+  poolConnect.mockResolvedValueOnce(client);
   expect((await updateCard(input.id, { body: row.body }))?.links).toEqual([]);
-  expect(poolQuery.mock.calls[0][0]).toBe(
+  expect(client.query.mock.calls[2][0]).toBe(
     "UPDATE cards SET updated_at = $1, body = $2 WHERE id = $3 RETURNING *",
   );
-  expect(poolQuery.mock.calls[0][1]).toEqual([expect.any(Date), row.body, input.id]);
+  expect(client.query.mock.calls[2][1]).toEqual([expect.any(Date), row.body, input.id]);
   expect((await listCards())[0].links).toEqual([]);
 });
 
@@ -275,6 +285,7 @@ it("locks the card row inside a transaction for partial label patches and valida
   const client = createMockClient();
   client.query
     .mockResolvedValueOnce({ rows: [] }) // BEGIN
+    .mockResolvedValueOnce({ rows: [] }) // placement lock
     .mockResolvedValueOnce({ rows: [existingRow] }) // SELECT ... FOR UPDATE
     .mockResolvedValueOnce({ rows: [updatedRow] }) // UPDATE
     .mockResolvedValueOnce({ rows: [] }); // COMMIT
@@ -283,15 +294,16 @@ it("locks the card row inside a transaction for partial label patches and valida
   const updated = await patchCard(id, { topics: ["AI"] });
   expect(updated).toMatchObject({ id, tags: ["Project"], topics: ["AI"] });
   expect(client.query.mock.calls[0]).toEqual(["BEGIN"]);
-  expect(client.query.mock.calls[1]).toEqual([
+  expect(client.query.mock.calls[1][0]).toContain("pg_advisory_xact_lock");
+  expect(client.query.mock.calls[2]).toEqual([
     "SELECT * FROM cards WHERE id = $1 FOR UPDATE",
     [id],
   ]);
-  expect(client.query.mock.calls[2]).toEqual([
+  expect(client.query.mock.calls[3]).toEqual([
     "UPDATE cards SET updated_at = $1, tags = $2, topics = $3 WHERE id = $4 RETURNING *",
     [expect.any(Date), ["Project"], ["AI"], id],
   ]);
-  expect(client.query.mock.calls[3]).toEqual(["COMMIT"]);
+  expect(client.query.mock.calls[4]).toEqual(["COMMIT"]);
   expect(client.release).toHaveBeenCalledOnce();
 
   // Rejects when merged tags + topics exceed MAX_LABELS without executing UPDATE.
@@ -302,6 +314,7 @@ it("locks the card row inside a transaction for partial label patches and valida
   const overflowClient = createMockClient();
   overflowClient.query
     .mockResolvedValueOnce({ rows: [] }) // BEGIN
+    .mockResolvedValueOnce({ rows: [] }) // placement lock
     .mockResolvedValueOnce({ rows: [overflowingRow] }) // SELECT ... FOR UPDATE
     .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
   poolConnect.mockResolvedValueOnce(overflowClient);
@@ -311,6 +324,7 @@ it("locks the card row inside a transaction for partial label patches and valida
   );
   expect(overflowClient.query.mock.calls.map(([text]) => text)).toEqual([
     "BEGIN",
+    expect.stringContaining("pg_advisory_xact_lock"),
     "SELECT * FROM cards WHERE id = $1 FOR UPDATE",
     "ROLLBACK",
   ]);

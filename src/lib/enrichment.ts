@@ -16,7 +16,12 @@ export const enrichmentInputSchema = z
 export const enrichmentOutputSchema = z
   .object({
     kind: cardKindSchema,
-    title: z.string().trim().min(1).max(80),
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .refine((value) => !value.includes("\0")),
     tags: z.array(labelSchema).max(5).transform(canonicalizeLabels),
     topics: z.array(labelSchema).max(5).transform(canonicalizeLabels),
   })
@@ -50,6 +55,7 @@ export function fallbackTitle(description: string): string {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find(Boolean)
-      ?.slice(0, 80) || "Untitled memory"
+      ?.slice(0, 80)
+      .toWellFormed() || "Untitled memory"
   );
 }
