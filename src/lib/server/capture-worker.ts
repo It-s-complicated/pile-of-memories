@@ -21,7 +21,7 @@ export async function processNextCapture(): Promise<boolean> {
   let enrichment: CaptureEnrichment | undefined;
   // A crash during the final provider call consumes that attempt. On recovery,
   // publish without another call rather than retrying a broken provider forever.
-  if (!lease.fallbackOnly && attempts <= MAX_ATTEMPTS) {
+  if (attempts <= MAX_ATTEMPTS) {
     try {
       const vocabulary = await listLabels();
       const output = await runEnrichment(
@@ -38,13 +38,9 @@ export async function processNextCapture(): Promise<boolean> {
         return true;
       }
     }
-  } else if (attempts > MAX_ATTEMPTS) {
-    console.warn("Recovering memory after exhausted attempts", { attempts });
   }
 
-  if (!(await publishCapture(lease, enrichment))) {
-    console.warn("Capture publication skipped; check lease or repair diagnostics");
-  }
+  await publishCapture(lease, enrichment);
   return true;
 }
 
@@ -64,12 +60,11 @@ async function drain(signal: AbortSignal) {
 
 export function startCaptureWorker() {
   // SvelteKit can reload server modules during development. Retire the previous
-  // loops; any in-flight call can still finish under its original database fence.
+  // loop; in-flight work can still finish under its original claim.
   const runtime = globalThis as { memoryWorker?: AbortController };
   runtime.memoryWorker?.abort();
   const controller = new AbortController();
   runtime.memoryWorker = controller;
-  void drain(controller.signal);
   void drain(controller.signal);
   const health = setInterval(async () => {
     try {

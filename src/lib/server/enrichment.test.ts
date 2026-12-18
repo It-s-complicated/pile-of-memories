@@ -26,7 +26,8 @@ it("extracts only valid, unique source-card IDs from generated Markdown", () => 
   const id = "00000000-0000-4000-8000-000000000001";
   expect(
     memorySourceIds(
-      `[Source](?memory=${id}) [Again](?memory=${id}) [Invalid](?memory=bad) [External](https://example.com)`,
+      `[Source](?memory=${id}) [Again](?memory=${id}) [Invalid](?memory=bad) [External](https://example.com/?memory=00000000-0000-4000-8000-000000000002)`,
+      "https://board.example.test",
     ),
   ).toEqual([id]);
 });

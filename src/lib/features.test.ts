@@ -7,12 +7,7 @@ import {
   DEFAULT_CARD_SIZE,
   CLUSTER_GAP,
 } from "./cluster-layout";
-import {
-  enrichmentInputSchema,
-  enrichmentOutputSchema,
-  enrichmentResponseSchema,
-  fallbackTitle,
-} from "./enrichment";
+import { enrichmentInputSchema, enrichmentOutputSchema, fallbackTitle } from "./enrichment";
 import { normalizeAnalyticsTags } from "./enrichment-analytics";
 import { canonicalizeLabels, labelInputSchema } from "./labels";
 import { parseMarkdown } from "./markdown";
@@ -325,19 +320,6 @@ describe("AI contracts", () => {
         topics: ["D", "E", "F"],
       }).success,
     ).toBe(false);
-  });
-
-  it("validates correlated enrichment responses", () => {
-    const attemptId = "00000000-0000-4000-8000-000000000001";
-    expect(
-      enrichmentResponseSchema.parse({
-        kind: "idea",
-        attemptId,
-        title: "Title",
-        tags: [],
-        topics: ["CSS"],
-      }),
-    ).toEqual({ kind: "idea", attemptId, title: "Title", tags: [], topics: ["CSS"] });
   });
 
   it("builds a fallback title without losing the description", () => {

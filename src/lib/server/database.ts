@@ -48,7 +48,7 @@ export function getPool(): Pool {
   return pool;
 }
 
-export async function withTransaction<T>(
+async function withTransaction<T>(
   work: (client: PoolClient) => Promise<T>,
   beginSql = "BEGIN",
 ): Promise<T> {
@@ -137,10 +137,10 @@ export async function getBoardSnapshot() {
       vocabulary: await listLabels(client),
       pendingMemories: (
         await client.query(
-          `SELECT id, body, captured_at AS "createdAt", metadata->>'title' AS title,
-          metadata->>'kind' AS kind, metadata->'tags' AS tags, metadata->'topics' AS topics,
-          metadata->'sourceIds' AS "sourceIds"
-         FROM memory_captures ORDER BY captured_at, id`,
+          `SELECT id, pending->>'body' AS body, captured_at AS "createdAt",
+          pending->>'title' AS title, pending->>'kind' AS kind, pending->'tags' AS tags,
+          pending->'topics' AS topics, pending->'sourceIds' AS "sourceIds"
+         FROM memory_captures WHERE pending IS NOT NULL ORDER BY captured_at, id`,
         )
       ).rows,
     }),
@@ -327,7 +327,10 @@ export async function removeCard(id: string): Promise<boolean> {
   return withPlacementLock(async (client) => {
     const result = await client.query("DELETE FROM cards WHERE id = $1", [id]);
     if (!result.rowCount) return false;
-    await client.query("UPDATE memory_capture_receipts SET fingerprint = NULL WHERE id = $1", [id]);
+    await client.query(
+      "UPDATE memory_captures SET fingerprint = NULL WHERE id = $1 AND pending IS NULL",
+      [id],
+    );
     return true;
   });
 }

@@ -101,26 +101,24 @@ incompatible schema changes, use a maintenance window or expand/contract migrati
 ### Capture worker
 
 Keep at least one Node replica running. No extra service, scheduler or HTTP keep-alive is needed.
-Each process runs two capture slots; a rolling restart can interrupt a provider call, but the
-database lease expires after 90 seconds. Back up the entire database, including pending captures
-and receipts. Never run a development worker against the deployed database unless you intend it
-to process real captures with its configured providers. Keep the analytics key stable: it also
-authenticates capture retry fingerprints.
+Each process handles one capture at a time. A rolling restart can interrupt a provider call;
+a new worker can reclaim it after 90 seconds. Back up the entire database, including
+`memory_captures`. Do not point a development worker at the deployed database.
 
 Check logs for failed enrichment, worker database failures or captures older than five minutes.
 For an overdue queue, check migrations, database permissions/connectivity and running replicas.
 Inspect only counts and timestamps, not private Markdown. Do not truncate the queue or reset live
-leases. Provider failures alone should reach fallback after at most three calls. A data constraint
-that still fails with minimal metadata logs “Memory capture needs database repair” and sets
-`next_attempt_at` to `infinity`. These captures remain in exports. Back up the database, investigate
-the reported SQLSTATE and fix the constraint or conflicting data before resetting that specific row's
-`next_attempt_at` to `now()`.
+attempts. Provider failures fall back after at most three calls. A data or constraint error logs
+“Memory capture needs database repair” and clears `next_attempt_at`. These captures remain in
+exports and are counted separately from the backlog. Back up the database, investigate the reported
+error and fix the conflicting data before setting that pending row's `next_attempt_at` to `now()`.
 
 ```sql
-SELECT count(*) AS pending, min(captured_at) AS oldest, min(next_attempt_at) AS next_due,
-       count(*) FILTER (WHERE lease_until < now()) AS expired,
-       count(*) FILTER (WHERE next_attempt_at = 'infinity') AS needs_repair
-FROM memory_captures;
+SELECT count(next_attempt_at) AS pending,
+       min(captured_at) FILTER (WHERE next_attempt_at IS NOT NULL) AS oldest,
+       min(next_attempt_at) AS next_due,
+       count(*) FILTER (WHERE next_attempt_at IS NULL) AS needs_repair
+FROM memory_captures WHERE pending IS NOT NULL;
 ```
 
 ## Local development against the Coolify database

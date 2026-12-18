@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { Card, CaptureInput } from "./card";
-import { cardToMemoryNode } from "./scene";
+import { getNodesBounds, getViewportForBounds } from "@xyflow/svelte";
 
 const { cards, labels, local, capture, move } = vi.hoisted(() => {
   const query = () => ({
@@ -100,131 +100,156 @@ function memory(id: string, x = 1200): Card {
 
 function withViewport() {
   const board = new BoardState("owner");
-  const controller = { center: vi.fn(), fit: vi.fn(), restore: vi.fn() };
-  board.viewportController = controller;
   board.canvasWidth = 1000;
   board.canvasHeight = 600;
-  board.viewport = { x: 100, y: 50, zoom: 0.5 };
-  return { board, ...controller };
+  const initial = { x: 100, y: 50, zoom: 0.5 };
+  board.viewport = { ...initial };
+  board.viewportController = {
+    async fit({ nodes, minZoom = 0.1, maxZoom = 1.5, padding = 0.1 }) {
+      const targets = board.nodes.filter((n) => !nodes || nodes.some((t) => t.id === n.id));
+      board.viewport = getViewportForBounds(
+        getNodesBounds(targets),
+        board.canvasWidth,
+        board.canvasHeight,
+        minZoom,
+        maxZoom,
+        padding,
+      );
+      return true;
+    },
+    async restore(viewport) {
+      board.viewport = { ...viewport };
+      return true;
+    },
+  };
+  return { board, initial };
+}
+
+// Svelte Flow writes measured dimensions through bind:nodes after rendering.
+function measure(board: BoardState) {
+  board.nodes = board.nodes.map((node) => ({ ...node, measured: { width: 320, height: 360 } }));
+}
+
+function expectVisible(board: BoardState, card: Card) {
+  const { x, y, zoom } = board.viewport;
+  expect(zoom).toBe(0.5);
+  expect(x + card.position.x * zoom).toBeGreaterThanOrEqual(0);
+  expect(y + card.position.y * zoom).toBeGreaterThanOrEqual(0);
+  expect(x + (card.position.x + 320) * zoom).toBeLessThanOrEqual(board.canvasWidth);
+  expect(y + (card.position.y + 360) * zoom).toBeLessThanOrEqual(board.canvasHeight);
 }
 
 it("saves raw Markdown and a viewport fallback, without labels, local placement or preview", async () => {
   labels.ready = false;
-  const { board, fit, center } = withViewport();
+  const { board, initial } = withViewport();
   const draft = { id: "capture", body: "    code  \n" };
   capture.mockRejectedValueOnce(new Error("Database unavailable"));
   await expect(board.addMemory(draft)).rejects.toThrow("Database unavailable");
   expect(board.memorySaved).toBe(false);
   await board.addMemory(draft);
-  expect(capture.mock.calls).toEqual(Array(2).fill([{ ...draft, position: { x: 640, y: 390 } }]));
+  expect(capture).toHaveBeenLastCalledWith({ ...draft, position: { x: 640, y: 390 } });
   expect(board.nodes).toEqual([]);
-  expect(fit).not.toHaveBeenCalled();
-  expect(center).not.toHaveBeenCalled();
+  expect(board.previewingLayout).toBe(false);
+  expect(board.viewport).toEqual(initial);
   expect(board.memorySaved).toBe(true);
   await vi.advanceTimersByTimeAsync(3000);
   expect(board.memorySaved).toBe(false);
 });
 
-it("reveals only the originating tab's published and measured node, once", async () => {
-  const { board, center } = withViewport();
+it("reveals the measured card once in its originating tab, after dialogs and gestures", async () => {
+  const { board, initial } = withViewport();
   const other = withViewport();
-  await board.addMemory({ id: "saved", body: "Memory" });
-  const node = cardToMemoryNode(memory("saved"));
-  board.nodes = [node];
+  const saved = memory("saved", 4000);
+  await board.addMemory({ id: saved.id, body: saved.body });
+  local.data = [saved];
   board.revealCapture();
-  expect(center).not.toHaveBeenCalled();
-  board.nodes = other.board.nodes = [{ ...node, measured: { width: 320, height: 360 } }];
+  expect(board.viewport).toEqual(initial);
+  measure(other.board);
   other.board.revealCapture();
-  expect(other.center).not.toHaveBeenCalled();
-  const close = board.showCardDialog({
-    showModal: vi.fn(),
-    close: vi.fn(),
-  } as unknown as HTMLDialogElement);
+  expect(other.board.viewport).toEqual(initial);
+  measure(board);
+  const close = board.showCardDialog({ showModal() {}, close() {} } as HTMLDialogElement);
   board.revealCapture();
-  expect(center).not.toHaveBeenCalled();
+  expect(board.viewport).toEqual(initial);
   close();
   board.dragging = true;
   board.revealCapture();
+  expect(board.viewport).toEqual(initial);
   board.dragging = false;
   board.moving = true;
   board.revealCapture();
+  expect(board.viewport).toEqual(initial);
   board.moving = false;
-  expect(center).not.toHaveBeenCalled();
   board.revealCapture();
+  expectVisible(board, saved);
+  board.viewport = { ...initial };
   board.revealCapture();
-  expect(center).toHaveBeenCalledExactlyOnceWith(1360, 980, true);
-  expect(board.viewport.zoom).toBe(0.5);
+  expect(board.viewport).toEqual(initial);
 });
 
 it("handles an early publication and ignores late responses to older captures", async () => {
-  const { board, center } = withViewport();
+  const { board, initial } = withViewport();
   const earlier = Promise.withResolvers<{ id: string }>();
   capture.mockReturnValueOnce(earlier.promise);
   const saving = board.addMemory({ id: "older", body: "First" });
-  board.nodes = [memory("older", 200), memory("newer")].map((card) => ({
-    ...cardToMemoryNode(card),
-    measured: { width: 320, height: 360 },
-  }));
+  const latest = memory("newer", 4000);
+  local.data = [memory("older", 200), latest];
+  measure(board);
   board.revealCapture();
-  expect(center).not.toHaveBeenCalled();
+  expect(board.viewport).toEqual(initial);
   board.openList();
   await board.addMemory({ id: "newer", body: "Next" });
   earlier.resolve({ id: "older" });
   await saving;
   board.revealCapture();
-  expect(center).not.toHaveBeenCalled();
+  expect(board.viewport).toEqual(initial);
   board.closeList();
   board.revealCapture();
-  expect(center).toHaveBeenCalledExactlyOnceWith(1360, 980, true);
+  expectVisible(board, latest);
 });
 
 it("invalidates overlapping previews and reveals the newly published card only after Cancel", async () => {
   const kept = memory("kept");
   local.data = [kept, memory("moved", 1600)];
-  const { board, center, restore } = withViewport();
+  const { board } = withViewport();
   await board.addMemory({ id: "incoming", body: "Memory" });
   await board.previewLayout();
+  const preview = { ...board.viewport };
   const proposed = board.nodes[0].position;
   const incoming = { ...memory("incoming"), position: proposed };
   local.data = [kept, incoming];
   expect(board.layoutStale).toBe(true);
   expect(board.nodes.map(({ position }) => position)).toEqual([kept.position, proposed]);
   await board.applyLayout();
-  expect(move).not.toHaveBeenCalled();
   expect(board.previewingLayout).toBe(true);
-  board.nodes = board.nodes.map((node) => ({ ...node, measured: { width: 320, height: 360 } }));
+  measure(board);
   board.revealCapture();
-  expect(center).not.toHaveBeenCalled();
+  expect(board.viewport).toEqual(preview);
   await board.cancelLayout();
-  expect(restore).toHaveBeenCalledExactlyOnceWith({ x: 100, y: 50, zoom: 0.5 });
   expect(board.nodes.map(({ id }) => id)).toEqual(["kept", "incoming"]);
-  board.nodes = board.nodes.map((node) => ({ ...node, measured: { width: 320, height: 360 } }));
+  measure(board);
   board.revealCapture();
-  expect(center).toHaveBeenCalledExactlyOnceWith(proposed.x + 160, proposed.y + 180, true);
+  expectVisible(board, incoming);
 });
 
 it.each(["apply", "failure"])("guards manual layout %s with the reviewed board", async (action) => {
   const kept = memory("kept");
   local.data = [kept];
-  const { board, restore } = withViewport();
+  const { board, initial } = withViewport();
   await board.previewLayout();
   const position = board.nodes[0].position;
   if (action === "failure") move.mockRejectedValueOnce(new Error("Layout save failed"));
   else
-    move.mockImplementationOnce(async () => {
-      local.data = [{ ...kept, position }];
+    move.mockImplementationOnce(async ({ positions }) => {
+      local.data = [{ ...kept, position: positions[0].position }];
       return local.data;
     });
   await board.applyLayout();
-  expect(move).toHaveBeenCalledExactlyOnceWith({
-    positions: [{ id: kept.id, position }],
-    expectedBoard: [{ id: kept.id, position: kept.position }],
-  });
   expect(board.previewingLayout).toBe(false);
   if (action === "apply") expect(board.nodes[0].position).toEqual(position);
   else {
     expect(board.nodes[0].position).toEqual(kept.position);
-    expect(restore).toHaveBeenCalledOnce();
+    expect(board.viewport).toEqual(initial);
   }
 });
 

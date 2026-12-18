@@ -1,8 +1,9 @@
-import { enrichmentResponseSchema, memorySourceIds, type EnrichmentInput } from "../enrichment";
+import { BETTER_AUTH_URL } from "$app/env/private";
+import { memorySourceIds, type EnrichmentInput } from "../enrichment";
 import type { LabelDefinition } from "../labels";
 import type { EnrichmentUsage } from "#lib/enrichment-analytics.js";
 import {
-  listCards,
+  listCards as listBoardCards,
   recordEnrichmentAttemptFailed,
   recordEnrichmentAttemptStarted,
   recordEnrichmentAttemptSucceeded,
@@ -27,7 +28,12 @@ const EMPTY_USAGE: EnrichmentUsage = {
   providerCost: null,
 };
 
-export async function runEnrichment(input: EnrichmentInput, vocabulary: LabelDefinition[]) {
+export async function runEnrichment(
+  input: EnrichmentInput,
+  vocabulary: LabelDefinition[],
+  listCards = listBoardCards,
+  origin = new URL(BETTER_AUTH_URL).origin,
+) {
   const attemptId = crypto.randomUUID();
   const started = buildAttemptStarted(attemptId, input, vocabulary);
   void recordEnrichmentAttemptStarted(started).catch(() =>
@@ -36,7 +42,7 @@ export async function runEnrichment(input: EnrichmentInput, vocabulary: LabelDef
 
   let execution;
   try {
-    const sourceIds = input.sourceIds ?? memorySourceIds(input.description);
+    const sourceIds = input.sourceIds ?? memorySourceIds(input.description, origin).slice(0, 8);
     const sources = sourceIds.length ? await listCards() : [];
     const sourceContext = sources
       .filter((card) => sourceIds.includes(card.id))
@@ -77,5 +83,5 @@ export async function runEnrichment(input: EnrichmentInput, vocabulary: LabelDef
     reportAnalyticsFailure("build_attempt_succeeded");
   }
 
-  return enrichmentResponseSchema.parse({ ...execution.output, attemptId });
+  return execution.output;
 }

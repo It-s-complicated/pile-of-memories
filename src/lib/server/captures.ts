@@ -1,101 +1,69 @@
 import * as z from "zod";
-import { createHmac } from "node:crypto";
-import { ANALYTICS_FINGERPRINT_KEY } from "$app/env/private";
 import { captureInputSchema, cardInputSchema, type CaptureInput } from "../card";
 import { fallbackTitle, type EnrichmentOutput } from "../enrichment";
 import { MAX_LABELS, type LabelDefinition } from "../labels";
-import {
-  getPool,
-  listCards,
-  recordExplorationEvent,
-  withPlacementLock,
-  withTransaction,
-} from "./database";
+import { getPool, listCards, recordExplorationEvent, withPlacementLock } from "./database";
 import { placeMemory } from "./placement";
 
-// The receipt and the Markdown commit together. Retrying an uncertain write must not
-// resurrect a card, overwrite edits, or acknowledge *different* Markdown as saved.
+// The same row becomes a content-free receipt when the card is published.
+// Include the random ID, not the viewport: a retry can come from a different pan.
 export async function saveCapture(
   input: CaptureInput,
 ): Promise<"saved" | "changed" | "unavailable"> {
   const { position, ...content } = captureInputSchema.parse(input);
-  const { id, body, ...metadata } = content;
-  const fingerprint = createHmac("sha256", ANALYTICS_FINGERPRINT_KEY)
-    .update(JSON.stringify(content))
-    .digest();
-  return withTransaction(async (client) => {
-    const reserved = await client.query(
-      `INSERT INTO memory_capture_receipts (id, fingerprint)
-       SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM cards WHERE id = $1)
-       ON CONFLICT DO NOTHING`,
-      [id, fingerprint],
-    );
-    if (!reserved.rowCount) {
-      const {
-        rows: [receipt],
-      } = await client.query<{ matches: boolean | null }>(
-        "SELECT fingerprint = $2 AS matches FROM memory_capture_receipts WHERE id = $1",
-        [id, fingerprint],
-      );
-      if (receipt?.matches == null) return "unavailable";
-      return receipt.matches ? "saved" : "changed";
-    }
-    const supplied = [...(metadata.tags ?? []), ...(metadata.topics ?? [])];
-    await client.query(
-      `INSERT INTO memory_captures (id, body, metadata, x, y, supplied_label_ids)
-       VALUES ($1, $2, $3, $4, $5, ARRAY(
-         SELECT id FROM unnest($6::text[]) WITH ORDINALITY AS supplied(label, ord)
-         JOIN memory_labels ON lower(name) = lower(label) ORDER BY ord
-       ))`,
-      [id, body, metadata, position.x, position.y, supplied],
-    );
-    return "saved";
-  });
+  const { id, tags = [], topics = [] } = content;
+  const serialized = JSON.stringify(content);
+  const db = getPool();
+  const inserted = await db.query(
+    `INSERT INTO memory_captures (id, fingerprint, pending, supplied_label_ids)
+     SELECT $1, sha256(convert_to($2, 'UTF8')), $3, ARRAY(
+       SELECT id FROM unnest($4::text[]) WITH ORDINALITY AS supplied(label, ord)
+       JOIN memory_labels ON lower(name) = lower(label) ORDER BY ord
+     ) WHERE NOT EXISTS (SELECT 1 FROM cards WHERE id = $1)
+     ON CONFLICT DO NOTHING`,
+    [id, serialized, { ...content, position }, [...tags, ...topics]],
+  );
+  if (inserted.rowCount) return "saved";
+
+  // A separate statement sees a simultaneous insert that won the unique constraint.
+  const {
+    rows: [receipt],
+  } = await db.query<{ matches: boolean | null }>(
+    "SELECT fingerprint = sha256(convert_to($2, 'UTF8')) AS matches FROM memory_captures WHERE id = $1",
+    [id, serialized],
+  );
+  if (receipt?.matches == null) return "unavailable";
+  return receipt.matches ? "saved" : "changed";
 }
 
-export type CaptureLease = {
+type CaptureLease = {
   input: CaptureInput;
-  token: string;
   attempts: number;
   suppliedLabelIds: string[];
-  fallbackOnly: boolean;
 };
 
-// One autocommitted statement. No connection or row lock survives the claim.
+// The next due time doubles as crash recovery. A later claim increments attempts,
+// so an old provider reply can never publish over it. No transaction spans the call.
 export async function claimCapture(): Promise<CaptureLease | null> {
   const {
     rows: [row],
-  } = await getPool().query(
-    `WITH due AS (
-       SELECT id FROM memory_captures
-       WHERE next_attempt_at <= now() AND (lease_until IS NULL OR lease_until <= now())
+  } = await getPool().query<CaptureLease>(
+    `UPDATE memory_captures SET attempts = attempts + 1,
+       next_attempt_at = clock_timestamp() + interval '90 seconds'
+     WHERE id = (
+       SELECT id FROM memory_captures WHERE next_attempt_at <= now()
        ORDER BY next_attempt_at, captured_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
      )
-     UPDATE memory_captures c SET attempts = attempts + 1,
-       lease_token = gen_random_uuid(), lease_until = clock_timestamp() + interval '90 seconds'
-     FROM due WHERE c.id = due.id RETURNING c.*`,
+     RETURNING pending AS input, attempts, supplied_label_ids AS "suppliedLabelIds"`,
   );
-  if (!row) return null;
-  // A later release may narrow the accepted metadata. Never strand Markdown
-  // accepted by an earlier release just because it no longer passes validation.
-  const base = { id: row.id, body: row.body, position: { x: row.x, y: row.y } };
-  const parsed = captureInputSchema.safeParse({ ...row.metadata, ...base });
-  if (!parsed.success) console.warn("Publishing saved Markdown without incompatible metadata");
-  return {
-    input: parsed.success ? parsed.data : base,
-    fallbackOnly: !parsed.success,
-    token: row.lease_token,
-    attempts: row.attempts,
-    suppliedLabelIds: row.supplied_label_ids,
-  };
+  return row ?? null;
 }
 
-export async function retryCapture(lease: CaptureLease): Promise<void> {
+export async function retryCapture({ input, attempts }: CaptureLease): Promise<void> {
   await getPool().query(
-    `UPDATE memory_captures SET lease_token = NULL, lease_until = NULL,
-       next_attempt_at = clock_timestamp() + $3 * interval '1 second'
-     WHERE id = $1 AND lease_token = $2 AND lease_until > clock_timestamp()`,
-    [lease.input.id, lease.token, lease.attempts === 1 ? 5 : 20],
+    `UPDATE memory_captures SET next_attempt_at = clock_timestamp() + $3 * interval '1 second'
+     WHERE id = $1 AND attempts = $2 AND next_attempt_at > clock_timestamp()`,
+    [input.id, attempts, attempts === 1 ? 5 : 20],
   );
 }
 
@@ -104,44 +72,10 @@ export type CaptureEnrichment = {
   vocabulary: LabelDefinition[];
 };
 
-// Permanent data/constraint failures have a safe final attempt without metadata.
-// Transport failures instead leave the job leased and recoverable on another node.
-const sqlState = z.object({ code: z.string().regex(/^(22|23)[A-Z0-9]{3}$/) });
-
 export async function publishCapture(
-  lease: CaptureLease,
+  { input, attempts, suppliedLabelIds }: CaptureLease,
   enrichment?: CaptureEnrichment,
 ): Promise<boolean> {
-  try {
-    return await publishCard(lease, enrichment);
-  } catch (error) {
-    if (!(error instanceof z.ZodError) && !sqlState.safeParse(error).success) throw error;
-    console.error("Retrying capture publication without metadata");
-  }
-  const { id, body, position, exploration } = lease.input;
-  try {
-    return await publishCard({
-      ...lease,
-      input: { id, body, position, exploration },
-      suppliedLabelIds: [],
-    });
-  } catch (error) {
-    const code = error instanceof z.ZodError ? "validation" : sqlState.safeParse(error).data?.code;
-    if (!code) throw error;
-    // Do not loop forever on an irreconcilable constraint (e.g. a conflicting
-    // imported UUID). Preserve the capture in exports for operator recovery.
-    await getPool().query(
-      `UPDATE memory_captures SET lease_token = NULL, lease_until = NULL, next_attempt_at = 'infinity'
-       WHERE id = $1 AND lease_token = $2 AND lease_until > clock_timestamp()`,
-      [id, lease.token],
-    );
-    console.error("Memory capture needs database repair", { code });
-    return false;
-  }
-}
-
-async function publishCard(lease: CaptureLease, enrichment?: CaptureEnrichment): Promise<boolean> {
-  const { input, token, suppliedLabelIds } = lease;
   const suggested = new Set([
     ...(enrichment?.output.tags ?? []),
     ...(enrichment?.output.topics ?? []),
@@ -173,19 +107,16 @@ async function publishCard(lease: CaptureLease, enrichment?: CaptureEnrichment):
       archived: false,
       position: placeMemory(await listCards(client), draft, input.position),
     });
-    // Check the fence *after* waiting for the board and vocabulary locks. A failed
-    // insert rolls back the deletion. Never upsert or mutate a published card.
+    // Read the original text directly from the locked capture. A failed insert
+    // rolls back without consuming the pending memory. Never upsert a card.
     const result = await client.query(
-      `WITH owned AS (
-         DELETE FROM memory_captures
-         WHERE id = $1 AND lease_token = $2 AND lease_until > clock_timestamp()
-         RETURNING id, body, captured_at
-       )
-       INSERT INTO cards (id, body, created_at, updated_at, kind, title, x, y, tags, topics)
-       SELECT id, body, captured_at, captured_at, $3, $4, $5, $6, $7, $8 FROM owned`,
+      `INSERT INTO cards (id, body, created_at, updated_at, kind, title, x, y, tags, topics)
+       SELECT id, pending->>'body', captured_at, captured_at, $3, $4, $5, $6, $7, $8
+       FROM memory_captures WHERE id = $1 AND attempts = $2 AND next_attempt_at > clock_timestamp()
+       FOR UPDATE`,
       [
         card.id,
-        token,
+        attempts,
         card.kind,
         card.title,
         card.position.x,
@@ -195,6 +126,11 @@ async function publishCard(lease: CaptureLease, enrichment?: CaptureEnrichment):
       ],
     );
     if (!result.rowCount) return false;
+    await client.query(
+      `UPDATE memory_captures SET pending = NULL, next_attempt_at = NULL, supplied_label_ids = '{}'
+       WHERE id = $1`,
+      [card.id],
+    );
     // Keep the idea_saved event atomic with publication but never make a
     // telemetry failure block the memory itself.
     const { exploration } = input;
@@ -218,6 +154,20 @@ async function publishCard(lease: CaptureLease, enrichment?: CaptureEnrichment):
       }
     }
     return true;
+  }).catch(async (error: unknown) => {
+    // Invalid data or a constraint conflict won't heal on retry. Keep the text
+    // exportable for repair. Transport failures instead recover on the next claim.
+    const code =
+      error instanceof z.ZodError
+        ? "validation"
+        : z.object({ code: z.string().regex(/^(22|23)[A-Z0-9]{3}$/) }).safeParse(error).data?.code;
+    if (!code) throw error;
+    await getPool().query(
+      "UPDATE memory_captures SET next_attempt_at = NULL WHERE id = $1 AND attempts = $2 AND next_attempt_at > clock_timestamp()",
+      [input.id, attempts],
+    );
+    console.error("Memory capture needs database repair", { code });
+    return false;
   });
 }
 
@@ -225,7 +175,7 @@ export async function overdueCaptureCount(): Promise<number> {
   const {
     rows: [row],
   } = await getPool().query<{ count: number }>(
-    "SELECT count(*)::int AS count FROM memory_captures WHERE captured_at < now() - interval '5 minutes'",
+    "SELECT count(*)::int AS count FROM memory_captures WHERE next_attempt_at IS NOT NULL AND captured_at < now() - interval '5 minutes'",
   );
   return row.count;
 }

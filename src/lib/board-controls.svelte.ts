@@ -1,6 +1,7 @@
 import { createContext, tick, untrack } from "svelte";
 import { useLiveQuery } from "@tanstack/svelte-db";
-import type { Viewport } from "@xyflow/svelte";
+import type { FitViewOptions, Viewport } from "@xyflow/svelte";
+import { prefersReducedMotion } from "svelte/motion";
 import type { RemoteFormEnhanceInstance } from "$app/server";
 import { page } from "$app/state";
 import * as z from "zod";
@@ -43,9 +44,8 @@ function matchesPosition(a: Card["position"], b: Card["position"]): boolean {
 }
 
 type ViewportController = {
-  center(x: number, y: number, animate?: boolean): void;
-  fit(): Promise<void>;
-  restore(viewport: Viewport): Promise<void>;
+  fit(options: FitViewOptions): Promise<boolean>;
+  restore(viewport: Viewport): Promise<boolean>;
 };
 
 // Store the world-space center so resizing does not change the restored location.
@@ -115,8 +115,6 @@ export class BoardState implements BoardControls {
     before: Map<string, Card["position"]>;
     viewport: Viewport;
   }>();
-  // Preserve measurements across preview toggles. A content edit invalidates its entry.
-  #previewSizes = new Map<string, Pick<MemoryNode, "measured"> & { updatedAt: string }>();
   #cardDialogs = $state(0);
   dragging = $state(false);
   moving = $state(false);
@@ -151,8 +149,6 @@ export class BoardState implements BoardControls {
   nodes = $derived<MemoryNode[]>(
     this.activeCards.map((card) => {
       const node = cardToMemoryNode(card);
-      const size = this.#previewSizes.get(card.id);
-      if (size?.updatedAt === card.updatedAt && size.measured) node.measured = { ...size.measured };
       const move = this.layoutStale ? undefined : this.#layout?.moves.get(card.id);
       if (move) node.position = { ...move };
       return node;
@@ -389,12 +385,21 @@ export class BoardState implements BoardControls {
     this.#scheduleReconnect();
   };
 
+  private focusCard(id: string, animate = false): void {
+    // Pin both limits and interpolate linearly so long pans never change zoom.
+    const { zoom } = this.viewport;
+    void this.viewportController?.fit({
+      nodes: [{ id }],
+      minZoom: zoom,
+      maxZoom: zoom,
+      duration: animate && !prefersReducedMotion.current ? 420 : 0,
+      interpolate: "linear",
+    });
+  }
+
   locateMemory = (card: Card): void => {
     this.listOpen = false;
-    this.viewportController?.center(
-      card.position.x + DEFAULT_CARD_SIZE.width / 2,
-      card.position.y + DEFAULT_CARD_SIZE.height / 2,
-    );
+    this.focusCard(card.id);
   };
 
   restoreArchived = async (id: string): Promise<void> => {
@@ -476,11 +481,7 @@ export class BoardState implements BoardControls {
     const node = this.nodes.find((node) => node.id === id);
     if (!node?.measured?.width || !node.measured.height || !this.viewportController) return;
     this.#revealId = undefined;
-    this.viewportController.center(
-      node.position.x + node.measured.width / 2,
-      node.position.y + node.measured.height / 2,
-      true,
-    );
+    this.focusCard(id, true);
   };
 
   saveMovedCards = async ({ nodes: movedNodes }: { nodes: MemoryNode[] }): Promise<void> => {
@@ -512,13 +513,10 @@ export class BoardState implements BoardControls {
       this.reorganizeStatus = "The board is already organized by similarity.";
       return;
     }
-    this.#previewSizes = new Map(
-      this.nodes.map(({ id, data, measured }) => [id, { updatedAt: data.updatedAt, measured }]),
-    );
     this.#layout = { moves, before: current, viewport: { ...this.viewport } };
     this.reorganizeStatus = "Previewing related memories. Apply or cancel.";
     await tick();
-    await this.viewportController?.fit();
+    await this.viewportController?.fit({ padding: 0.2, maxZoom: 1 });
   };
 
   cancelLayout = async (): Promise<void> => {

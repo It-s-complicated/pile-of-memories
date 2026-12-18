@@ -7,7 +7,7 @@ Core loop:
 - capture rough memories and ideas quickly
 - place them spatially instead of burying them in lists
 - rearrange and cluster items as their meaning changes
-- enrich description-first capture with editable AI title, card type, and tag suggestions
+- enrich saved Markdown in the background with an editable title, card type and labels
 - read Markdown cards and edit their title, text, tags, and derived links in one dialog
 
 Memory cards are Svelte Flow nodes persisted in PostgreSQL. TanStack DB keeps a reactive client
@@ -231,7 +231,7 @@ An iOS Shortcut can open the capture URL instead. There is no service worker or 
 opening the app, authenticating, and saving memories still require a connection. The SQLite cache
 speeds up card loading after authentication.
 
-The Node server starts two capture workers per process at runtime, not during the build. They poll
+The Node server starts one capture worker per process at runtime, not during the build. It polls
 PostgreSQL for committed work. Each provider attempt has a 60-second deadline; failures retry after
 5 and 20 seconds, then publish fallback metadata. Missing credentials go directly to fallback.
 See [Coolify operations](COOLIFY.md#capture-worker) for restart and monitoring guidance.
@@ -265,7 +265,7 @@ backup guidance, and local SSH tunnel access. Backups are yours to arrange; a se
 has no point-in-time recovery unless you configure it.
 
 Run the database integration check **only against a disposable test database**. It truncates cards
-and capture receipts, and changes labels. Use a database name ending in `_test`.
+and the capture table, and changes labels. Use a database name ending in `_test`.
 Use the mock environment for unrelated settings, never production credentials:
 
 ```sh
