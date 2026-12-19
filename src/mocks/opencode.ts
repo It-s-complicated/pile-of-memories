@@ -97,10 +97,54 @@ function eventStream(model: string, text: string): Response {
   );
 }
 
-/**
- * OpenCode Zen's Responses API. The app asks it for two things: a plain-text title, and a
- * reflection as structured output. Anything else fails instead of guessing.
- */
+function structured(prompt: string) {
+  const input = JSON.parse(prompt);
+  if (!("themes" in input)) return reflection(prompt);
+  const { cards, themes } = z
+    .object({
+      cards: z.array(z.object({ id: z.uuid(), title: z.string() })),
+      themes: z.array(
+        z.object({
+          id: z.uuid(),
+          title: z.string(),
+          status: z.string(),
+          pending: z.unknown(),
+          cardIds: z.array(z.uuid()),
+          excludedIds: z.array(z.uuid()),
+        }),
+      ),
+      relationshipDecisions: z.array(
+        z.object({ firstId: z.uuid(), secondId: z.uuid(), decision: z.string() }),
+      ),
+    })
+    .parse(input);
+  const theme = themes.find(
+    (t) =>
+      t.status === "active" &&
+      !t.pending &&
+      cards.some((c) => !t.excludedIds.includes(c.id) && !t.cardIds.includes(c.id)),
+  );
+  if (!theme && themes.length) return { proposals: [] };
+  const cardIds = theme?.cardIds.slice() ?? [];
+  const additions = cards
+    .filter((c) => !theme?.excludedIds.includes(c.id) && !cardIds.includes(c.id))
+    .slice(0, cardIds.length ? 1 : 2);
+  if (!additions.length) return { proposals: [] };
+  cardIds.push(...additions.map((c) => c.id));
+  if (cardIds.length < 2) return { proposals: [] };
+  const sources = cardIds.map((id, i) => `[memory ${i + 1}](?memory=${id})`);
+  return {
+    proposals: [
+      {
+        themeId: theme?.id ?? null,
+        title: theme ? `${theme.title} · another perspective` : "Ideas to revisit together",
+        body: `**Mock synthesis** — Read ${sources.join(", ")} together. What changed between these moments?`,
+        cardIds,
+      },
+    ],
+  };
+}
+
 export const opencodeHandlers = [
   http.post("https://opencode.ai/inference/openai/v1/responses", async ({ request }) => {
     try {
@@ -112,7 +156,7 @@ export const opencodeHandlers = [
         )
         .join("\n");
       const output =
-        text?.format.type === "json_schema" ? JSON.stringify(reflection(prompt)) : title(prompt);
+        text?.format.type === "json_schema" ? JSON.stringify(structured(prompt)) : title(prompt);
       return stream
         ? eventStream(model, output)
         : HttpResponse.json(completedResponse(model, output));

@@ -79,7 +79,8 @@ leaving the machine.
 
 - **Pocket ID:** "Continue with Pocket ID" signs in at once as the approved mock account.
 - **OpenCode:** a title is the memory's first line. A reflection is a fixed text that cites the
-  selected cards.
+  selected cards. Review themes proposes a cited pair, then suggests an eligible addition to
+  an active theme when available.
 - **TypeSafe:** a label is suggested when its name appears in the memory. The card type is the
   first of memory, idea or note that the text mentions, otherwise note. Cards are related when
   they share at least two words of six or more letters.

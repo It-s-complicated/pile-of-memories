@@ -20,6 +20,8 @@ import { DEFAULT_CARD_SIZE, reflowClusters } from "./cluster-layout";
 import { showModal } from "./dialog";
 import { getErrorMessage } from "./errors";
 import type { IdeaDraft } from "./exploration";
+import { getLiveThemes } from "./themes.remote";
+import type { Theme } from "./themes";
 import { getLiveLabels } from "./labels.remote";
 import { cardToMemoryNode, type MemoryNode } from "./scene";
 
@@ -83,6 +85,10 @@ export type BoardControls = {
   openList(): void;
   openArchive(): void;
   openLabels(): void;
+  openThemes(id?: string): void;
+  readonly activeThemes: Theme[];
+  readonly highlighted: Theme | undefined;
+  clearHighlight(): void;
   toggleBrowseMode(): void;
   previewLayout(): Promise<void>;
   cancelLayout(): Promise<void>;
@@ -93,6 +99,29 @@ export const [getBoardControls, setBoardControls] = createContext<BoardControls>
 
 export class BoardState implements BoardControls {
   readonly cardsQuery = getLiveCards();
+  readonly themesQuery = getLiveThemes();
+  themes = $derived(this.themesQuery.current ?? []);
+  activeThemes = $derived(this.themes.filter((t) => t.status === "active"));
+  themesOpen = $state(false);
+  themeId = $state<string>();
+  highlightId = $state<string>();
+  highlighted = $derived(
+    this.highlightId
+      ? this.activeThemes.find((t) => t.id === this.highlightId && t.cardIds.length)
+      : undefined,
+  );
+  openThemes = (id?: string) => {
+    this.themeId = id;
+    this.themesOpen = true;
+  };
+  clearHighlight = () => {
+    this.highlightId = undefined;
+  };
+  highlight = (theme: Theme) => {
+    this.themesOpen = false;
+    this.highlightId = theme.id;
+    void this.viewportController?.fit({ nodes: theme.cardIds.map((id) => ({ id })), maxZoom: 1 });
+  };
   readonly labelsQuery = getLiveLabels();
   readonly storedViewport = getStoredViewport();
   #userId: string;
@@ -100,7 +129,11 @@ export class BoardState implements BoardControls {
   #stopped = false;
   #reconnectAttempt = 0;
   #reconnectSnapshots:
-    | [typeof this.cardsQuery.current, typeof this.labelsQuery.current]
+    | [
+        typeof this.cardsQuery.current,
+        typeof this.labelsQuery.current,
+        typeof this.themesQuery.current,
+      ]
     | undefined;
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   #closeCache: (() => Promise<void>) | undefined;
@@ -147,6 +180,8 @@ export class BoardState implements BoardControls {
   nodes = $derived<MemoryNode[]>(
     this.activeCards.map((card) => {
       const node = cardToMemoryNode(card);
+      if (this.highlighted && !this.highlighted.cardIds.includes(card.id))
+        node.class = "theme-dimmed";
       const move = this.layoutStale ? undefined : this.#layout?.moves.get(card.id);
       if (move) node.position = { ...move };
       return node;
@@ -317,8 +352,16 @@ export class BoardState implements BoardControls {
   reconnectLabels = (): Promise<void> => this.labelsQuery.reconnect().catch(() => {});
 
   #reconnectQueries = (): Promise<PromiseSettledResult<void>[]> => {
-    this.#reconnectSnapshots = [this.cardsQuery.current, this.labelsQuery.current];
-    return Promise.allSettled([this.cardsQuery.reconnect(), this.labelsQuery.reconnect()]);
+    this.#reconnectSnapshots = [
+      this.cardsQuery.current,
+      this.labelsQuery.current,
+      this.themesQuery.current,
+    ];
+    return Promise.allSettled([
+      this.cardsQuery.reconnect(),
+      this.labelsQuery.reconnect(),
+      this.themesQuery.reconnect(),
+    ]);
   };
 
   #cancelReconnect = (): void => {
@@ -351,14 +394,16 @@ export class BoardState implements BoardControls {
   keepLiveUpdatesFlowing = (): void => {
     const cards = this.cardsQuery.current;
     const labels = this.labelsQuery.current;
-    const done = this.cardsQuery.done || this.labelsQuery.done;
+    const done = this.cardsQuery.done || this.labelsQuery.done || this.themesQuery.done;
     // A successful reconnect() only means the response body opened. Even ready stays
-    // true for stale data, so wait for fresh snapshots from both streams before resetting.
+    // true for stale data, so wait for fresh snapshots from all streams before resetting.
     if (
       !done &&
       this.#reconnectSnapshots &&
       cards !== this.#reconnectSnapshots[0] &&
       labels !== this.#reconnectSnapshots[1] &&
+      this.themesQuery.current !== this.#reconnectSnapshots[2] &&
+      !this.themesQuery.error &&
       !this.cardsQuery.error &&
       !this.labelsQuery.error
     ) {
@@ -471,6 +516,7 @@ export class BoardState implements BoardControls {
       this.listOpen ||
       this.archiveOpen ||
       this.labelsOpen ||
+      this.themesOpen ||
       (page.shallow?.url ?? page.url).searchParams.get("memory")
     )
       return;
@@ -496,6 +542,7 @@ export class BoardState implements BoardControls {
   previewLayout = async (): Promise<void> => {
     this.persistenceError = "";
     if (!this.canReorganize) return;
+    this.clearHighlight();
     const moves = new Map<string, Card["position"]>();
     const current = new Map(this.nodes.map(({ id, position }) => [id, { ...position }]));
     const preview = reflowClusters(this.nodes);

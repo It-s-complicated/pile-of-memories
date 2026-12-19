@@ -1,20 +1,26 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import type { Theme } from "#lib/themes.js";
   import type { Card } from "#lib/card.js";
   import { showModal } from "#lib/dialog.js";
   import { parseMarkdown } from "#lib/markdown.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import CardThemes from "./CardThemes.svelte";
   import RelatedMemories from "./RelatedMemories.svelte";
 
   let {
     cards,
+    themes,
+    ontheme,
     ready,
     loadError,
     canExplore,
     onexplore,
   }: {
     cards: Card[];
+    themes: Theme[];
+    ontheme: (id: string) => void;
     ready: boolean;
     loadError: boolean;
     canExplore: boolean;
@@ -59,6 +65,10 @@
         {#if card}
           <div class="read-body"><MemoryMarkdown parsed={parsedBody} /></div>
           {#if !card.archived}
+            <CardThemes cardId={card.id} {themes} onopen={async (id) => {
+              await closeReader();
+              ontheme(id);
+            }} />
             <RelatedMemories seedId={card.id} />
           {/if}
         {:else if loadError}

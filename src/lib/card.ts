@@ -47,6 +47,7 @@ export const memoryListSettingsSchema = z
       "title-desc",
     ]),
     kinds: z.array(cardKindSchema).default([]),
+    themeIds: z.array(z.uuid()).default([]),
     tags: labelsSchema,
   })
   .strict();
@@ -54,7 +55,7 @@ export type MemoryListSettings = z.infer<typeof memoryListSettingsSchema>;
 
 export function sortAndFilterCards(
   cards: Card[],
-  settings: MemoryListSettings,
+  settings: Pick<MemoryListSettings, "sort" | "kinds" | "tags">,
   search = "",
 ): Card[] {
   const query = search.trim().toLowerCase();

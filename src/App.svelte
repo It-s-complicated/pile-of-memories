@@ -16,6 +16,7 @@
   import MemoryNodeComponent from "./components/MemoryNode.svelte";
   import MiniMapMemoryNode from "./components/MiniMapMemoryNode.svelte";
   import CaptureDialog from "./components/CaptureDialog.svelte";
+  import ThemesDialog from "./components/ThemesDialog.svelte";
   import LabelsDialog from "./components/LabelsDialog.svelte";
   import BoardTools from "./components/BoardTools.svelte";
   import CaptureButton from "./components/CaptureButton.svelte";
@@ -112,9 +113,11 @@
       role="alert"
       onreconnect={board.reconnectLabels}
     />
+  {:else if board.themesQuery.error}
+    <BoardNotice message="Living Themes unavailable." role="alert" onreconnect={board.reconnect} />
   {:else if board.cacheWarning}
     <BoardNotice message={board.cacheWarning} />
-  {:else if !board.reconnecting && (!board.cardsQuery.connected || !board.labelsQuery.connected)}
+  {:else if !board.reconnecting && (!board.cardsQuery.connected || !board.labelsQuery.connected || !board.themesQuery.connected)}
     <BoardNotice message="Live updates paused." onreconnect={board.reconnect} />
   {/if}
 
@@ -129,6 +132,7 @@
 {#if board.listOpen}
   <MemoryListDialog
     cards={board.activeCards}
+    themes={board.activeThemes}
     onclose={board.closeList}
     onlocate={board.locateMemory}
   />
@@ -151,6 +155,18 @@
     onclose={board.closeExploration}
     onsave={board.captureIdea}
     memorySaved={board.memorySaved}
+  />
+{/if}
+
+{#if board.themesOpen}
+  <ThemesDialog
+    cards={board.activeCards}
+    themes={board.themes}
+    ready={board.themesQuery.ready}
+    loadError={!!board.themesQuery.error}
+    bind:selectedId={board.themeId}
+    onhighlight={board.highlight}
+    onclose={() => (board.themesOpen = false)}
   />
 {/if}
 
@@ -181,10 +197,16 @@
   ready={board.cardsQuery.ready}
   loadError={!!board.cardsQuery.error}
   canExplore={board.canOpenMemories}
+  ontheme={board.openThemes}
+  themes={board.activeThemes}
   onexplore={board.openExploration}
 />
 
 <style>
+  .canvas :global(.svelte-flow__node.theme-dimmed) {
+    opacity: 0.22;
+  }
+
   .canvas {
     position: relative;
     height: 100dvh;

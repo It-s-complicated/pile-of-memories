@@ -291,3 +291,44 @@ export const reviews = sqliteTable("analytics_ai_enrichment_reviews", {
   reviewDurationMs: integer("review_duration_ms"),
   createdAt: integer("created_at").notNull(),
 });
+
+export const themes = sqliteTable(
+  "themes",
+  {
+    id: text().notNull().primaryKey(),
+    title: text().notNull(),
+    body: text().notNull(),
+    status: text({ enum: ["proposed", "active", "hidden"] }).notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    proposedTitle: text("proposed_title"),
+    proposedBody: text("proposed_body"),
+    proposedCardIds: text("proposed_card_ids", { mode: "json" }).$type<string[]>(),
+    proposedAt: integer("proposed_at"),
+  },
+  (t) => [
+    check("theme_status", sql`${t.status} in ('proposed','active','hidden')`),
+    check("theme_title", sql`trim(${t.title}) <> ''`),
+    check(
+      "theme_pending",
+      sql`(${t.proposedAt} is null and ${t.proposedTitle} is null and ${t.proposedBody} is null and ${t.proposedCardIds} is null) or
+    (${t.status} = 'active' and ${t.proposedAt} is not null and ${t.proposedTitle} is not null and ${t.proposedBody} is not null and ${t.proposedCardIds} is not null and json_valid(${t.proposedCardIds}))`,
+    ),
+  ],
+);
+
+export const themeCards = sqliteTable(
+  "theme_cards",
+  {
+    themeId: text("theme_id")
+      .notNull()
+      .references(() => themes.id, { onDelete: "cascade" }),
+    cardId: endpoint("card_id"),
+    state: text({ enum: ["included", "excluded"] }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.themeId, t.cardId] }),
+    index("theme_card").on(t.cardId),
+    check("theme_card_state", sql`${t.state} in ('included','excluded')`),
+  ],
+);
