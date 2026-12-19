@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Card } from "../card";
 import { getDb } from "./db/client";
 import { readCards, relationshipFingerprint as fingerprint } from "./db/read-cards";
+import { ownerDecisions, resolveRelationships } from "./db/read-relationships";
 import { cards, decisions, discoveries, relationshipDecisions } from "./db/schema";
 
 function activeSources(db: NodeSQLiteDatabase, ids: string[]) {
@@ -97,34 +98,12 @@ export function listRelationships(seedId: string, method: string) {
       .where(or(eq(decisions.firstId, seedId), eq(decisions.secondId, seedId)))
       .orderBy(decisions.firstId, decisions.secondId)
       .all();
-    const owner = new Map(
-      pairs.map(({ firstId, secondId, decision }) => [
-        firstId === seedId ? secondId : firstId,
-        decision,
-      ]),
-    );
+    const owner = ownerDecisions(seedId, pairs);
     const sources = activeSources(tx, [
       seedId,
       ...ranked.map((row) => row.targetId),
       ...owner.keys(),
     ]);
-    const evidence = new Map(
-      ranked
-        .filter(
-          (row) =>
-            row.seedFingerprint === sources.get(seedId) &&
-            row.targetFingerprint === sources.get(row.targetId),
-        )
-        .map(({ targetId, rank, score }) => [targetId, { rank, score }]),
-    );
-    const links = [];
-    const rejectedIds = [];
-    for (const id of new Set([...evidence.keys(), ...owner.keys()])) {
-      if (!sources.has(seedId) || !sources.has(id)) continue;
-      const decision = owner.get(id) ?? null;
-      if (decision === "rejected") rejectedIds.push(id);
-      else links.push({ id, decision, evidence: evidence.get(id) ?? null });
-    }
-    return { links, rejectedIds };
+    return resolveRelationships(seedId, ranked, owner, sources);
   });
 }

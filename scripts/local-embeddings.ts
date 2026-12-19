@@ -11,11 +11,15 @@ const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
 
 let previous: { revision: string; key: string } | undefined;
 
-function modelFiles(directory: string, pinned = directory === productionModel) {
-  const files = [
+export function localModelFiles(directory: string) {
+  return [
     { path: adapter, sha: undefined },
     ...Object.entries(assets).map(([name, sha]) => ({ path: join(directory, name), sha })),
   ];
+}
+
+function modelFiles(directory: string, pinned = directory === productionModel) {
+  const files = localModelFiles(directory);
   const revision = files
     .map(({ path }) => {
       const file = statSync(path, { bigint: true });
