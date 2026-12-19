@@ -105,6 +105,24 @@ it("judges each unordered pair once, retaining local alternatives and reusing on
   expect(calls).toHaveBeenCalledTimes(3);
 });
 
+it("promotes at most three matches and preserves owner positions and other local alternatives", async () => {
+  vi.stubEnv("TYPESAFE_JUDGMENT_DAILY_CENTS", "3");
+  board.db.$client
+    .exec(`INSERT INTO cards(id,kind,title,body,x,y,archived,created_at,updated_at) VALUES
+    ('e','note','Picking','Harvest apples',0,0,0,1,1),
+    ('f','note','Cooking','Harvest apples',0,0,0,1,1),
+    ('g','note','Juice','Harvest apples',0,0,0,1,1)`);
+  const [a, b, c, d, e, f, g] = readCards(board.db);
+  recordDiscoveries(
+    a!,
+    "test",
+    [b!, d!, c!, e!, f!, g!].map((card) => ({ card, score: 0.8 })),
+  );
+  setRelationshipDecision("a", "d", "confirmed");
+  await run();
+  expect(order()).toEqual(["c", "d", "e", "f", "b", "g"]);
+});
+
 it("skips owner decisions in either direction and discards results superseded while awaiting the provider", async () => {
   setRelationshipDecision("b", "a", "manual");
   const calls = vi.spyOn(globalThis, "fetch");
