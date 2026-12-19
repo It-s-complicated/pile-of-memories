@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { drizzle } from "drizzle-orm/node-sqlite";
-import { z } from "zod";
+import * as z from "zod";
 import { readCards, relationshipFingerprint } from "../src/lib/server/db/read-cards.ts";
 import {
   currentEvidence,
