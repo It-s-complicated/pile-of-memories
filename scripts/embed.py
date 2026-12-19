@@ -12,8 +12,12 @@ from tokenizers import Tokenizer
 root = Path(sys.argv[1])
 tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
 tokenizer.no_padding()
-tokenizer.enable_truncation(max_length=8192)
-model = ort.InferenceSession(root / "onnx/model.onnx", providers=["CPUExecutionProvider"])
+tokenizer.enable_truncation(max_length=int(sys.argv[2]))
+# Don't create a thread per physical host core on a shared server.
+options = ort.SessionOptions()
+options.intra_op_num_threads = 2
+options.enable_cpu_mem_arena = False
+model = ort.InferenceSession(root / "onnx/model.onnx", options, providers=["CPUExecutionProvider"])
 
 
 def embed(text):

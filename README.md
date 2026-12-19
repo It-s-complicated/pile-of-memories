@@ -202,12 +202,14 @@ for the server process with **both** shell variables:
 LOCAL_EMBEDDINGS=true LOCAL_EMBEDDING_MODEL=/path/to/model pnpm exec vp run dev:mock
 ```
 
-Only the local board paths supported by the CLI are eligible. The server uses the same
+In a checkout only the local board paths supported by the CLI are eligible. The server uses the same
 private sidecar. Use the same prefix for `dev:snapshot` or `node build` in a full local
 checkout. The Node adapter starts indexing at server startup without a browser.
 Vite dev initializes server hooks on the first request (a local `curl` is enough); no tab
-needs to stay open. The deployment image does not include the worker scripts, Python or
-weights. Local discovery can inform [Explore](#explore-existing-cards), but never changes placement.
+needs to stay open. The default image omits the worker scripts, Python and weights. See
+[Coolify production indexing](COOLIFY.md#optional-production-indexing) for the separate CPU image,
+private model provisioning and shorter token window. Local discovery can inform
+[Explore](#explore-existing-cards), but never changes placement.
 
 One worker backfills published active cards and batches board changes for one second. It
 reuses unchanged title and Markdown, prunes archived and deleted cards, and catches up on
