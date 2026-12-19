@@ -21,6 +21,16 @@ export const managedLabelSchema = labelDefinitionSchema.extend({
 export const saveLabelSchema = labelInputSchema.extend({ id: z.uuidv4().optional() });
 export const deleteLabelSchema = z.object({ id: z.uuidv4() }).strict();
 
+export const mergeLabelsSchema = z.strictObject({
+  kind: labelKindSchema,
+  sourceIds: z.array(z.uuidv4()).min(1),
+  target: z.union([
+    labelDefinitionSchema.pick({ id: true }),
+    labelInputSchema.omit({ kind: true }),
+  ]),
+});
+
+export type MergeLabelsInput = z.infer<typeof mergeLabelsSchema>;
 export type LabelKind = z.infer<typeof labelKindSchema>;
 export type LabelInput = z.infer<typeof labelInputSchema>;
 export type LabelDefinition = z.infer<typeof labelDefinitionSchema>;

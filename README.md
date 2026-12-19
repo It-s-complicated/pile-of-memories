@@ -300,7 +300,7 @@ files during a request.
 
 ## Tags and topics
 
-Choose **Tags & topics** in **Board tools** to create, edit, or delete labels. **Tags** are broad areas;
+Choose **Tags & topics** in **Board tools** to create, edit, merge or delete labels. **Tags** are broad areas;
 **topics** are specific subjects. Both have an editable enrichment description explaining what
 belongs and what does not. Descriptions are optional; without one, AI uses the label's name.
 AI reads the current database vocabulary on the server and suggests up to five tags/topics total.
@@ -316,7 +316,14 @@ manager, not implicitly by typing into a card. Names are unique across both type
 Renaming or changing a label's type updates assignments on all cards, including archived cards.
 Deleting a label requires confirmation and removes only its assignments, never the cards.
 
-Label changes refresh both labels and card snapshots after commit.
+**Merge tags** and **Merge topics** replace one or more labels with a new or existing label of the
+same type. Confirming removes the source definitions and gives each affected card one copy of the
+target, including archived cards. Label changes refresh both labels and card snapshots after commit.
+
+Use **Memory list** to search active cards by title, Markdown, tag or topic alongside the saved
+filters. Search matches literal text regardless of case and clears when the list closes. After a
+merge, a former name such as “Vue” is still searchable wherever it appears in the card text or
+remaining labels. The board keeps no aliases for removed labels.
 
 ## Authentication
 
