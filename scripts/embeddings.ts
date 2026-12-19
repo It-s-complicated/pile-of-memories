@@ -1,10 +1,7 @@
 import { z } from "zod";
+import { embeddingBoardPath as path } from "../src/lib/server/embeddings.ts";
 import { localEmbeddings } from "./local-embeddings.ts";
 
-const path = z
-  .string()
-  .regex(/^\.data\/[\w.-]+\.sqlite$/)
-  .or(z.literal(".data/snapshot/board.sqlite"));
 const folder = z.string().min(1);
 const args = z.union([
   z.tuple([z.literal("index"), path, folder]),

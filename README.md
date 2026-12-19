@@ -196,20 +196,22 @@ for the server process with **both** shell variables:
 LOCAL_EMBEDDINGS=true LOCAL_EMBEDDING_MODEL=/path/to/model pnpm exec vp run dev:mock
 ```
 
-This uses the server's actual board and the same private sidecar as the CLI. Use the same
-prefix for `dev:snapshot` or `node build` in a full local checkout. The Node adapter starts
-indexing at server startup without a browser. Vite dev initializes server hooks on the first
-request (a local `curl` is enough); no tab needs to stay open. The deployment image does not
-include the worker scripts, Python or weights. This does not change Explore or placement.
+Only the local board paths supported by the CLI are eligible. The server uses the same
+private sidecar. Use the same prefix for `dev:snapshot` or `node build` in a full local
+checkout. The Node adapter starts indexing at server startup without a browser.
+Vite dev initializes server hooks on the first request (a local `curl` is enough); no tab
+needs to stay open. The deployment image does not include the worker scripts, Python or
+weights. This does not change Explore or placement.
 
 One worker backfills published active cards and batches board changes for one second. It
 reuses unchanged title and Markdown, prunes archived and deleted cards, and catches up on
 changes made during inference. It doesn't poll or download models. Model and adapter file
 metadata are checked on each pass; changes trigger a fresh content hash. Stop the server
 before replacing files, running the CLI, or changing settings. Restarting always checks
-the entire index. Failures log a generic warning and retry after a minute; the board stays
-usable. As with the CLI, use a small board: each update runs one CPU inference process for
-all missing vectors (15-minute timeout, 128 MiB output limit).
+the entire index. Failed updates log a generic warning and retry after one minute, doubling
+the delay to at most an hour on repeated failures. The board stays usable. As with the CLI,
+use a small board: each update runs one CPU inference process for all missing vectors
+(15-minute timeout, 128 MiB output limit).
 
 ## Tags and topics
 

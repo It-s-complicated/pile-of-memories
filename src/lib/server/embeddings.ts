@@ -5,6 +5,11 @@ import { drizzle } from "drizzle-orm/node-sqlite";
 import { z } from "zod";
 import { cards } from "./db/schema.ts";
 
+export const embeddingBoardPath = z
+  .string()
+  .regex(/^\.data\/[\w.-]+\.sqlite$/)
+  .or(z.literal(".data/snapshot/board.sqlite"));
+
 const vector = z
   .array(z.number())
   .min(1)

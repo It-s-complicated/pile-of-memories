@@ -93,17 +93,17 @@ it("keeps unaffected work but drops edits and removals that race inference", () 
       UPDATE cards SET archived=0 WHERE id='d'`);
     return texts.map(() => [1]);
   });
-  // Even before the next pass, no obsolete vectors landed in the cache.
-  expect(cache.prepare("SELECT id FROM embeddings").all()).toEqual([{ id: "a" }]);
+  // Reverting the edit must not bring a discarded result back to life.
+  board.exec("UPDATE cards SET body='Apple pie' WHERE id='b'");
+  expect(relatedMemories(board, cache, "v1", "a")).toEqual([]);
+  board.exec("UPDATE cards SET body='Changed' WHERE id='b'");
   indexMemories(board, cache, "v1", (texts) => {
     expect(texts).toEqual(["Bake\n\nChanged", "Old\n\nArchived"]);
     board.exec("UPDATE cards SET archived=1 WHERE id='a'");
     return texts.map(() => [1]);
   });
-  expect(cache.prepare("SELECT id FROM embeddings ORDER BY id").all()).toEqual([
-    { id: "b" },
-    { id: "d" },
-  ]);
+  board.exec("UPDATE cards SET archived=0 WHERE id='a'");
+  expect(relatedMemories(board, cache, "v1", "b")).toEqual([{ id: "d", title: "Old", score: 1 }]);
 });
 
 it("rejects malformed or incompatible output without replacing the usable index", () => {
