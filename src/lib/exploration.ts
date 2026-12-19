@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { cardIdSchema, type Card } from "./card";
+import { cardIdSchema, type Card } from "./card.ts";
 import type { ExplorationOrigin } from "./exploration-analytics";
 
 export const MAX_EXPLORATION_CARDS = 8;
