@@ -110,19 +110,34 @@ export function currentNeighbors(
   seedId: string,
   limit: number,
 ) {
+  return neighborLookup(board, cache, model)(seedId, limit);
+}
+
+// Parse and normalize the current vectors once, even when ranking every active seed.
+export function neighborLookup(board: DatabaseSync, cache: DatabaseSync, model: string) {
   const { active } = activeMemories(board, cache, model);
-  const seed = active.find((card) => card.id === seedId)?.values;
-  if (!seed) return undefined;
-  const seedNorm = Math.hypot(...seed);
-  const direction = seed.map((value) => value / seedNorm);
-  const results = [];
-  for (const { id, title, values } of active) {
-    if (id === seedId || !values) continue;
-    if (values.length !== seed.length) throw new Error("Incompatible embedding dimensions");
+  const directions = new Map<string, number[]>();
+  for (const { id, values } of active) {
+    if (!values) continue;
     const norm = Math.hypot(...values);
-    const score = values.reduce((sum, value, i) => sum + (value / norm) * direction[i], 0);
-    results.push({ id, title, score });
+    directions.set(
+      id,
+      values.map((value) => value / norm),
+    );
   }
-  // Stable sort preserves card ID order for ties.
-  return results.sort((a, b) => b.score - a.score).slice(0, limit);
+
+  return (seedId: string, limit: number) => {
+    const seed = directions.get(seedId);
+    if (!seed) return undefined;
+    const results = [];
+    for (const { id, title } of active) {
+      const values = directions.get(id);
+      if (id === seedId || !values) continue;
+      if (values.length !== seed.length) throw new Error("Incompatible embedding dimensions");
+      const score = values.reduce((sum, value, i) => sum + value * seed[i], 0);
+      results.push({ id, title, score });
+    }
+    // Stable sort preserves card ID order for ties.
+    return results.sort((a, b) => b.score - a.score).slice(0, limit);
+  };
 }

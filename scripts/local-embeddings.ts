@@ -10,8 +10,7 @@ const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
 
 let previous: { revision: string; key: string } | undefined;
 
-// Reuse the content digest while the same local files are in place.
-export async function modelKey(directory: string) {
+function modelFiles(directory: string) {
   const files = [
     adapter,
     join(directory, "tokenizer.json"),
@@ -24,6 +23,12 @@ export async function modelKey(directory: string) {
       return [dev, ino, size, ctimeNs, mtimeNs].join(":");
     })
     .join("/");
+  return { files, revision };
+}
+
+// Reuse the content digest while the same local files are in place.
+export async function modelKey(directory: string) {
+  const { files, revision } = modelFiles(directory);
   if (previous?.revision === revision) return previous.key;
 
   const digest = createHash("sha256");
@@ -32,6 +37,7 @@ export async function modelKey(directory: string) {
     for await (const chunk of createReadStream(file)) part.update(chunk);
     digest.update(part.digest());
   }
+  if (modelFiles(directory).revision !== revision) throw new Error("Model files changed");
   previous = { revision, key: digest.digest("hex") };
   return previous.key;
 }
@@ -60,6 +66,15 @@ export async function localEmbeddings(
   using board = new DatabaseSync(boardPath, { readOnly: true });
   using cache = new DatabaseSync(cachePath, { readOnly: seedId !== undefined });
   if (seedId !== undefined) return relatedMemories(board, cache, key, seedId, limit);
+  return indexLocal(board, cache, key, directory);
+}
+
+export function indexLocal(
+  board: DatabaseSync,
+  cache: DatabaseSync,
+  key: string,
+  directory: string,
+) {
   return indexMemories(board, cache, key, (texts) => {
     const output = execFileSync("python3", ["-I", "-B", adapter, directory], {
       input: JSON.stringify(texts),
@@ -69,6 +84,8 @@ export async function localEmbeddings(
       killSignal: "SIGKILL",
       maxBuffer: 128 * 1024 * 1024,
     });
+    if (modelFiles(directory).revision !== previous?.revision || previous.key !== key)
+      throw new Error("Model files changed");
     return JSON.parse(output);
   });
 }

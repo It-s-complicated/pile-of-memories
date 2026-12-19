@@ -213,6 +213,13 @@ the delay to at most an hour on repeated failures. The board stays usable. As wi
 use a small board: each update runs one CPU inference process for all missing vectors
 (15-minute timeout, 128 MiB output limit).
 
+After indexing, the worker ranks up to 24 other active cards per seed by cosine similarity
+and saves this directional evidence in the **board database**. Moves reuse the rankings.
+Changing a card’s kind or labels refreshes its evidence without re-encoding unchanged text.
+The server reads only matching results from a completed pass; while indexing is off, starting
+or retrying, owner links and rejections are still available. Removing the sidecar does not
+remove [relationships](DATABASE_SCHEMA.md#relationships).
+
 To compare already-computed rankings using blind owner judgments, see
 [Offline evaluation](OFFLINE_EVALUATION.md).
 
