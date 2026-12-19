@@ -97,10 +97,22 @@ export function relatedMemories(
   seedId: string,
   limit = 10,
 ) {
+  const neighbors = currentNeighbors(board, cache, model, seedId, limit);
+  if (!neighbors)
+    throw new Error("No current embedding for this active card. Check the ID and run index.");
+  return neighbors;
+}
+
+export function currentNeighbors(
+  board: DatabaseSync,
+  cache: DatabaseSync,
+  model: string,
+  seedId: string,
+  limit: number,
+) {
   const { active } = activeMemories(board, cache, model);
   const seed = active.find((card) => card.id === seedId)?.values;
-  if (!seed)
-    throw new Error("No current embedding for this active card. Check the ID and run index.");
+  if (!seed) return undefined;
   const seedNorm = Math.hypot(...seed);
   const direction = seed.map((value) => value / seedNorm);
   const results = [];

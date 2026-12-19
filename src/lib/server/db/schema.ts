@@ -30,6 +30,47 @@ export const cards = sqliteTable(
   ],
 );
 
+const endpoint = (name: string) =>
+  text(name)
+    .notNull()
+    .references(() => cards.id, { onDelete: "cascade" });
+
+export const discoveries = sqliteTable(
+  "relationship_discoveries",
+  {
+    seedId: endpoint("seed_id"),
+    targetId: endpoint("target_id"),
+    seedFingerprint: text("seed_fingerprint").notNull(),
+    targetFingerprint: text("target_fingerprint").notNull(),
+    method: text().notNull(),
+    rank: integer().notNull(),
+    score: real().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.seedId, t.targetId] }),
+    uniqueIndex("discovery_order").on(t.seedId, t.rank),
+    index("discovery_target").on(t.targetId),
+    check("distinct_endpoints", sql`${t.seedId} <> ${t.targetId}`),
+    check("positive_rank", sql`${t.rank} > 0`),
+  ],
+);
+
+export const relationshipDecisions = ["confirmed", "rejected", "manual"] as const;
+export const decisions = sqliteTable(
+  "relationship_decisions",
+  {
+    firstId: endpoint("first_id"),
+    secondId: endpoint("second_id"),
+    decision: text({ enum: relationshipDecisions }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.firstId, t.secondId] }),
+    index("decision_second").on(t.secondId),
+    check("ordered_pair", sql`${t.firstId} < ${t.secondId}`),
+    check("owner_decision", sql`${t.decision} in ('confirmed','rejected','manual')`),
+  ],
+);
+
 export const labels = sqliteTable(
   "memory_labels",
   {

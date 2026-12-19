@@ -11,7 +11,7 @@ const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
 let previous: { revision: string; key: string } | undefined;
 
 // Reuse the content digest while the same local files are in place.
-async function modelKey(directory: string) {
+export async function modelKey(directory: string) {
   const files = [
     adapter,
     join(directory, "tokenizer.json"),
@@ -36,12 +36,7 @@ async function modelKey(directory: string) {
   return previous.key;
 }
 
-export async function localEmbeddings(
-  boardPath: string,
-  directory: string,
-  seedId?: string,
-  limit?: number,
-) {
+export function localCacheFiles(boardPath: string) {
   const cachePath = `${boardPath}.embeddings.sqlite`;
   const existing = lstatSync(cachePath, { throwIfNoEntry: false });
   if (
@@ -49,6 +44,16 @@ export async function localEmbeddings(
     (existing && (!existing.isFile() || existing.nlink !== 1))
   )
     throw new Error("Expected local files under .data without links");
+  return { cachePath, existing };
+}
+
+export async function localEmbeddings(
+  boardPath: string,
+  directory: string,
+  seedId?: string,
+  limit?: number,
+) {
+  const { cachePath, existing } = localCacheFiles(boardPath);
   if (seedId !== undefined && !existing) throw new Error("Run index first");
 
   const key = await modelKey(directory);

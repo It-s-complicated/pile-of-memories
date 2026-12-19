@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { chat } from "@tanstack/ai";
-import { explorationCandidates, generateReflection, suggestRelatedCards } from "./exploration";
+import { generateReflection, suggestRelatedCards } from "./exploration";
+import { explorationCandidates } from "./exploration-candidates";
 import type { Card } from "../card";
 import { buildIdeaDraft, reflectionInputSchema } from "../exploration";
 
@@ -47,6 +48,39 @@ it("keeps candidate work bounded while including recent cards outside lexical ma
   expect(candidates).not.toContain(seed);
   expect(candidates).not.toContain(archived);
   expect(new Set(candidates.map(({ id }) => id)).size).toBe(24);
+});
+
+it("mixes semantic neighbors with label, question and recent matches without repeating cards", () => {
+  const seed = card(1, { title: "Orchard", body: "Apple tree", tags: ["Garden"] });
+  const matches = Array.from({ length: 30 }, (_, i) => card(i + 2, { body: "apple" }));
+  const neighbor = card(40, { body: "Autumn harvest" });
+  const questionMatch = card(41, { body: "winter storage" });
+  const labelMatch = card(42, { topics: ["garden"] });
+  const recent = card(43, { updatedAt: "2026-10-01T00:00:00.000Z" });
+  const archived = card(44, { archived: true });
+  const cards = [seed, ...matches, neighbor, questionMatch, labelMatch, recent, archived];
+  const question = "What about winter storage?";
+  const fallback = explorationCandidates(seed, cards, question);
+  expect(fallback).toContain(questionMatch);
+  expect(fallback).toContain(labelMatch);
+  expect(fallback).not.toContain(neighbor);
+
+  const ids = [
+    seed.id,
+    archived.id,
+    card(45).id,
+    neighbor.id,
+    neighbor.id,
+    ...matches.map((c) => c.id),
+  ];
+  const hybrid = explorationCandidates(seed, cards, question, ids);
+  expect(hybrid).toHaveLength(24);
+  expect(new Set(hybrid.map((c) => c.id)).size).toBe(24);
+  expect(hybrid).toEqual(expect.arrayContaining([neighbor, questionMatch, labelMatch, recent]));
+  expect(hybrid).not.toContain(seed);
+  expect(hybrid).not.toContain(archived);
+  expect(explorationCandidates(seed, cards.toReversed(), question, ids)).toEqual(hybrid);
+  expect(explorationCandidates(seed, cards, "", ids)).not.toContain(questionMatch);
 });
 
 it("batches TypeSafe judgments, ranks useful perspectives, and omits unrelated/weak cards", async () => {
