@@ -29,6 +29,7 @@ import {
   strongJudgment,
 } from "../src/lib/server/judgment-ranking.ts";
 import { localCacheFiles, localModelFiles, modelKey } from "./local-embeddings.ts";
+import { productionModel } from "./production-embeddings.ts";
 
 const args = z.object({
   positionals: z.tuple([embeddingBoardPath, z.enum(["mock", "live"])]),
@@ -88,7 +89,11 @@ async function main() {
     }),
   );
   const { cachePath, existing } = localCacheFiles(path);
-  if (model) localModelFiles(model).forEach(checkFile);
+  if (model) {
+    // The pinned server directory selects a different (2,048-token) recipe.
+    if (resolve(model) === productionModel) throw new Error();
+    for (const file of localModelFiles(model)) checkFile(file.path);
+  }
   const key = model && (await modelKey(model));
   const method = key && `local-cosine-v1:${CANDIDATE_LIMIT}:${key}`;
   const recipe = `jev-1.14.0:pair-v1:${mode}`;

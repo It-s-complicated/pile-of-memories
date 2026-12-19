@@ -29,6 +29,17 @@ const ids = Array.from({ length: 6 }, () => crypto.randomUUID()).sort();
 let cwd: string;
 let board: ReturnType<typeof openDatabase>;
 vi.mock("../src/lib/server/db/client", () => ({ getDb: () => board.db }));
+// Pin the empty fixture files so both token-window recipes can use identical bytes.
+vi.mock("./production-embeddings", async (original) => {
+  const config = await original<typeof import("./production-embeddings")>();
+  const { hash } = await import("node:crypto");
+  return {
+    ...config,
+    assets: Object.fromEntries(
+      Object.keys(config.assets).map((name) => [name, hash("sha256", "")]),
+    ),
+  };
+});
 
 beforeEach(async () => {
   cwd = mkdtempSync(join(tmpdir(), "discovery-"));
@@ -37,6 +48,7 @@ beforeEach(async () => {
     writeFileSync(join(cwd, file), "");
   const key = await modelKey(cwd);
   const method = `local-cosine-v1:24:${key}`;
+  const shorterWindow = `local-cosine-v1:24:${await modelKey(cwd, true)}`;
   board = openDatabase(join(cwd, path), true);
   const db = board.db.$client;
   try {
@@ -56,7 +68,7 @@ beforeEach(async () => {
       { card: d!, score: 0.3 },
       { card: a!, score: 0.4 },
     ]);
-    recordDiscoveries(d!, "private old method", [{ card: c!, score: 1 }]);
+    recordDiscoveries(d!, shorterWindow, [{ card: c!, score: 1 }]);
     setRelationshipDecision(a!.id, d!.id, "rejected");
     setRelationshipDecision(b!.id, c!.id, "manual");
     setRelationshipDecision(b!.id, d!.id, "confirmed");
@@ -198,6 +210,9 @@ it("refuses links, pending WAL, unsafe paths and overwrites", () => {
   expect(discover("--export", pack).status).toBe(1);
   expect(discover(...model, "--export", ".data/../private.json").status).toBe(1);
   expect(run("discovery", join(cwd, path), "mock").status).toBe(1);
+  linkSync(join(cwd, "tokenizer.json"), join(cwd, "linked-tokenizer"));
+  expect(discover(...model).status).toBe(1);
+  rmSync(join(cwd, "linked-tokenizer"));
   writeFileSync(join(cwd, pack), "private");
   expect(discover(...save).status).toBe(1);
   expect(readFileSync(join(cwd, pack), "utf8")).toBe("private");

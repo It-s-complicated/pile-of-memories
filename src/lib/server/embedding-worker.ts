@@ -2,6 +2,11 @@ import { relative, resolve, sep } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import type { DiscoveryResult } from "../../../scripts/embedding-worker";
+import {
+  isProductionBoard,
+  productionBoard,
+  productionModel,
+} from "../../../scripts/production-embeddings";
 import { onBoardChange } from "./card-changes";
 import { embeddingBoardPath } from "./embeddings";
 import { recordDiscoveries } from "./relationships";
@@ -19,8 +24,16 @@ export function startEmbeddingWorker(boardPath: string) {
   if (process.env.LOCAL_EMBEDDINGS !== "true" || !directory || runtime.embeddingWorkerStarted)
     return;
   const localPath = relative(process.cwd(), boardPath).split(sep).join("/");
-  if (!embeddingBoardPath.safeParse(localPath).success) {
-    console.warn("Local embeddings require a supported board under .data");
+  const local =
+    !process.env.COOLIFY_BRANCH &&
+    !process.env.COOLIFY_CONTAINER_NAME &&
+    !process.env.COOLIFY_RESOURCE_UUID &&
+    process.env.DATABASE_PREVIEW !== "true" &&
+    embeddingBoardPath.safeParse(localPath).success;
+  const production =
+    boardPath === productionBoard && directory === productionModel && isProductionBoard();
+  if (!local && !production) {
+    console.warn("Local embeddings disabled for this board or deployment");
     return;
   }
   runtime.embeddingWorkerStarted = true;

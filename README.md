@@ -32,16 +32,16 @@ Choose **Reorganize** manually to preview a new arrangement for the board.
 
 Open **Board tools** below the board title and choose **Export memories** to download a versioned JSON file of all
 saved memories, including archived ones, Markdown bodies, IDs, canvas positions, timestamps,
-links, and assigned tags/topics. The file also includes the complete managed tag and topic
-vocabularies, even when the board is filtered.
-The version-3 export retains managed label IDs, types, and enrichment descriptions, including unused
-labels. It adds `pendingMemories` for committed captures not yet on the board, including their UUID,
-Markdown, timestamp and any supplied metadata/source IDs, without internal queue or analytics fields.
-The download reads server SQLite and requires the approved session and a working connection.
-Save edits and apply layout previews before exporting.
+Markdown links, and assigned tags/topics. The complete vocabulary includes IDs, types and
+enrichment descriptions, even for unused labels. `pendingMemories` contains committed captures
+not yet on the board, with their UUID, Markdown, timestamp and any supplied metadata/source IDs.
 
-Browser preferences (viewport, browse/arrange mode, and list settings), unsaved drafts,
-AI enrichment analytics, and authentication records are not included. This is a data export;
+Version 4 adds `relationshipDecisions`: every confirmed, rejected or manual pair, including
+choices hidden by archiving. Generated suggestions, provider judgments, caches, usage counters,
+queue state, analytics, credentials, browser preferences and unsaved drafts are not included.
+
+The download reads one server SQLite snapshot and requires the approved session and a working
+connection. Save edits and apply layout previews before exporting. This is a data export;
 it is not a backup. Only [local development snapshots](#local-development-snapshot) can be seeded from it.
 
 ## Development
@@ -94,7 +94,8 @@ cannot answer.
 
 ### Local development snapshot
 
-To work on a **disposable local copy**, use an unmodified v3 JSON download from [Export](#export).
+To work on a **disposable local copy**, use an unmodified [Export](#export) JSON file.
+The seeder accepts v4 and older v3 files (which contain no relationship decisions).
 Keep it private and outside the checkout. From the worktree root in a clean shell without app
 configuration (in particular, no exported `DATABASE_PATH`), run:
 
@@ -112,6 +113,8 @@ to it. Like any board, it can also leave private data in the browser cache.
 Seeding validates the whole export, replaces the fresh database's default vocabulary (including
 unused definitions), and copies active and archived cards with their original Markdown, IDs,
 positions, timestamps and ordered label assignments. Links are checked against the Markdown.
+V4 also restores owner decisions. Rejections still suppress new suggestions until undone;
+archived pairs stay hidden until both cards are active.
 **Pending captures are counted and skipped**, not published or queued. Keep the source JSON or
 export again after they finish. No accounts, sessions, analytics or worker state are imported.
 There is no network pull, merge, sync or production restore.
@@ -202,12 +205,14 @@ for the server process with **both** shell variables:
 LOCAL_EMBEDDINGS=true LOCAL_EMBEDDING_MODEL=/path/to/model pnpm exec vp run dev:mock
 ```
 
-Only the local board paths supported by the CLI are eligible. The server uses the same
+In a checkout only the local board paths supported by the CLI are eligible. The server uses the same
 private sidecar. Use the same prefix for `dev:snapshot` or `node build` in a full local
 checkout. The Node adapter starts indexing at server startup without a browser.
 Vite dev initializes server hooks on the first request (a local `curl` is enough); no tab
-needs to stay open. The deployment image does not include the worker scripts, Python or
-weights. Local discovery can inform [Explore](#explore-existing-cards), but never changes placement.
+needs to stay open. The default image omits the worker scripts, Python and weights. See
+[Coolify production indexing](COOLIFY.md#optional-production-indexing) for the separate CPU image,
+private model provisioning and shorter token window. Local discovery can inform
+[Explore](#explore-existing-cards), but never changes placement.
 
 One worker backfills published active cards and batches board changes for one second. It
 reuses unchanged title and Markdown, prunes archived and deleted cards, and catches up on

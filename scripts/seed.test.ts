@@ -11,7 +11,15 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { saveCapture } from "../src/lib/server/captures";
+import { insertCard, updateCard } from "../src/lib/server/database";
 import { openDatabase } from "../src/lib/server/db/migrate";
+import { judgments, judgmentUsage } from "../src/lib/server/db/schema";
+import {
+  listRelationships,
+  recordDiscoveries,
+  setRelationshipDecision,
+} from "../src/lib/server/relationships";
 import { GET } from "../src/routes/export/+server";
 
 let board: ReturnType<typeof openDatabase>;
@@ -19,8 +27,11 @@ vi.mock("../src/lib/server/db/client", () => ({ getDb: () => board.db }));
 vi.mock("$app/server", () => ({ getRequestEvent: () => ({ locals: { user: { id: "owner" } } }) }));
 
 const date = "2026-05-01T11:22:33.456Z";
+const firstId = "00000000-0000-4000-8000-000000000001";
+const secondId = "00000000-0000-4000-8000-000000000002";
+const pair = { firstId, secondId, decision: "rejected" };
 const card = {
-  id: crypto.randomUUID(),
+  id: firstId,
   kind: "idea",
   title: "A walk",
   body: "    code  \r\n\r\n[川](https://example.test/)  ",
@@ -33,7 +44,7 @@ const card = {
   updatedAt: "2026-06-01T11:22:33.789Z",
 };
 const pending = {
-  id: crypto.randomUUID(),
+  id: "00000000-0000-4000-8000-000000000099",
   body: "Private pending text",
   createdAt: date,
   title: null,
@@ -43,10 +54,7 @@ const pending = {
 const fixture = {
   version: 3,
   exportedAt: "2026-07-01T00:00:00.000Z",
-  memories: [
-    card,
-    { ...card, id: crypto.randomUUID(), archived: true, createdAt: card.updatedAt, tags: [] },
-  ],
+  memories: [card, { ...card, id: secondId, archived: true, createdAt: card.updatedAt, tags: [] }],
   labels: [
     { id: crypto.randomUUID(), kind: "topic", name: "Hiking", description: "Going on foot" },
     { id: crypto.randomUUID(), kind: "tag", name: "Outdoors", description: "" },
@@ -83,6 +91,8 @@ it("round-trips the published v3 board through SQLite and the export endpoint, n
   try {
     expect(await (await GET()).json()).toEqual({
       ...fixture,
+      version: 4,
+      relationshipDecisions: [],
       exportedAt: expect.any(String),
       pendingMemories: [],
     });
@@ -96,6 +106,82 @@ it("round-trips the published v3 board through SQLite and the export endpoint, n
     ]) {
       expect(board.db.$client.prepare(`SELECT * FROM ${table}`).get()).toBeUndefined();
     }
+  } finally {
+    board.close();
+  }
+});
+
+it("round-trips owner decisions through v4, including hidden pairs but not generated evidence", async () => {
+  board = openDatabase(join(cwd, "source.sqlite"), true);
+  const save = (id: string) =>
+    insertCard({
+      id,
+      kind: "idea",
+      title: card.title,
+      body: card.body,
+      position: card.position,
+      archived: false,
+      tags: [],
+      topics: [],
+    });
+  const a = await save(firstId);
+  const b = await save(secondId);
+  const c = await save("00000000-0000-4000-8000-000000000003");
+  const d = await save("00000000-0000-4000-8000-000000000004");
+  await saveCapture({ id: pending.id, body: pending.body, position: card.position });
+  recordDiscoveries(a, "local", [{ card: d, score: 0.8 }]);
+  board.db
+    .insert(judgments)
+    .values({
+      firstId: a.id,
+      secondId: d.id,
+      recipe: "test",
+      fingerprint: "test",
+      usefulness: 0.7,
+      kind: "tension",
+    })
+    .run();
+  board.db.insert(judgmentUsage).values({ day: "2026-07-01", attempts: 1 }).run();
+  setRelationshipDecision(c.id, b.id, "manual");
+  setRelationshipDecision(a.id, c.id, "confirmed");
+  setRelationshipDecision(b.id, a.id, "rejected");
+  await updateCard(b.id, { archived: true });
+  const download = await (await GET()).json();
+  board.close();
+  expect(download.relationshipDecisions).toEqual([
+    pair,
+    { firstId: a.id, secondId: c.id, decision: "confirmed" },
+    { firstId: b.id, secondId: c.id, decision: "manual" },
+  ]);
+  writeFileSync(join(cwd, "export.json"), JSON.stringify(download));
+  const result = run();
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("Skipped 1 pending");
+  board = openDatabase(join(cwd, path));
+  try {
+    expect(await (await GET()).json()).toEqual({
+      ...download,
+      exportedAt: expect.any(String),
+      pendingMemories: [],
+    });
+    expect(listRelationships(a.id, "local")).toEqual({
+      links: [{ id: c.id, decision: "confirmed", evidence: null }],
+      rejectedIds: [],
+    });
+    await updateCard(b.id, { archived: false });
+    recordDiscoveries(a, "local", [{ card: b, score: 1 }]);
+    expect(listRelationships(b.id, "local")).toEqual({
+      links: [{ id: c.id, decision: "manual", evidence: null }],
+      rejectedIds: [a.id],
+    });
+    expect(listRelationships(a.id, "local").rejectedIds).toEqual([b.id]);
+    setRelationshipDecision(a.id, b.id, null);
+    expect(listRelationships(a.id, "local").links).toContainEqual({
+      id: b.id,
+      decision: null,
+      evidence: { rank: 1, score: 1 },
+    });
+    expect((await (await GET()).json()).relationshipDecisions).not.toContainEqual(pair);
   } finally {
     board.close();
   }
@@ -142,6 +228,22 @@ it("leaves normal, mock and existing snapshot files alone, even for an empty rep
 
 it.each([
   { version: 2 },
+  { version: 5, relationshipDecisions: [] },
+  { version: "4", relationshipDecisions: [] },
+  { relationshipDecisions: [] },
+  { version: 4 },
+  { version: 4, relationshipDecisions: null },
+  ...[
+    [pair, pair],
+    [pair, { ...pair, decision: "confirmed" }],
+    [pair, { firstId: secondId, secondId: firstId, decision: "manual" }],
+    [{ ...pair, firstId: secondId }],
+    [{ ...pair, secondId: "00000000-0000-4000-8000-000000000003" }],
+    [{ ...pair, secondId: pending.id }],
+    [{ ...pair, decision: "suggested" }],
+    [{ ...pair, decision: null }],
+    [{ ...pair, score: 1 }],
+  ].map((relationshipDecisions) => ({ version: 4, relationshipDecisions })),
   { session: [] },
   { memories: [card, card] },
   { memories: [{ ...card, body: "Private pending text\0", links: [] }] },
@@ -155,7 +257,7 @@ it.each([
     labels: [...fixture.labels, { ...fixture.labels[0], id: crypto.randomUUID(), name: "HIKING" }],
     topics: [...fixture.topics, "HIKING"],
   },
-])("rejects inconsistent v3 input before writing (#%#)", (change) => {
+])("rejects malformed or inconsistent exports before writing (#%#)", (change) => {
   writeFileSync(join(cwd, "export.json"), JSON.stringify({ ...fixture, ...change }));
   const result = run();
   expect(result.status).toBe(1);

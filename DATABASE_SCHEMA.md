@@ -4,7 +4,7 @@ The authoritative database is one local SQLite file, **not** the TanStack browse
 [Drizzle tables](src/lib/server/db/schema.ts) describe the application and Better Auth schema.
 `drizzle/*/migration.sql` is the release history; `migrations/` is the frozen PostgreSQL
 fixture history for [import and cutover](COOLIFY.md#postgresql-cutover). Never run those
-PostgreSQL scripts against SQLite or use the v3 JSON export as a database backup.
+PostgreSQL scripts against SQLite or use the JSON export as a database backup.
 
 ## Opening and changing the schema
 
@@ -68,9 +68,12 @@ cards' kind, title, exact Markdown, tags and topics. Moves don't matter. Archive
 restore reveals the choice and any matching evidence. Permanent deletion cascades through both
 tables. Neither a changed model nor discarded results erase decisions.
 
-The additive migration follows the normal verified pre-upgrade backup path above. The v3
-content export's links are URLs parsed from Markdown, **not** relationships. Only a full
-[SQLite backup](COOLIFY.md#backups-and-restore) retains both tables, including rejections.
+The [v4 content export](README.md#export) adds a required `relationshipDecisions` array
+of `{ firstId, secondId, decision }` in pair order, separate from Markdown URLs in `links`.
+Each pair occurs once, with `firstId < secondId` and both UUIDs in `memories` (active or
+archived, never pending). [Local seeding](README.md#local-development-snapshot) restores
+these rows with the cards in one transaction. V3 has no decisions. Only a full
+[SQLite backup](COOLIFY.md#backups-and-restore) also retains discovery evidence.
 
 ### Optional background judgments
 
@@ -82,7 +85,7 @@ entries for current eligible evidence can affect ordering, never eligibility or 
 
 `relationship_judgment_usage` counts attempted background requests per UTC date, reserved
 atomically before dispatch. It is independent of card deletion and cache replacement.
-Both tables are part of SQLite backups, not v3 exports. Restoring an older backup or
+Both tables are part of SQLite backups, not content exports. Restoring an older backup or
 creating another board can reset the board-local allowance, not the provider's bill.
 
 ## Saved captures
@@ -91,7 +94,7 @@ Save commits a `memory_captures` row before acknowledgement. The ID and SHA-256 
 request (including UUID but excluding viewport) preserve PostgreSQL retry semantics. A matching
 retry succeeds even after edits. Permanent deletion clears the digest but retains the ID. Only
 pending payloads contain the Markdown, optional metadata, exploration origin and fallback point.
-The v3 export reads cards, vocabulary and public pending fields in one read transaction.
+The export reads cards, vocabulary, owner decisions and public pending fields in one transaction.
 
 One atomic claim increments attempts and sets a 90-second deadline. Enrichment runs outside the
 transaction. Retries and publication check both the attempt number and lease expiry. Publication

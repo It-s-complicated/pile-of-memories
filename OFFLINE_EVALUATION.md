@@ -20,7 +20,9 @@ node scripts/discovery.ts .data/mock.sqlite mock --model /path/to/model --export
 Both print aggregate JSON only. Choose `mock` or `live` explicitly: **both are offline** and
 select only the matching Jev 1.14 pair-v1 cache. To check the model hash, supply the same
 files used for [indexing](README.md#offline-related-memories-optional) as regular files, not
-symlinks or hard links. Without `--model`, model-dependent counts are unknown (`null`).
+symlinks or hard links. Only the local 8,192-token recipe is supported. The production model
+directory is refused and 2,048-token evidence won't match. Without `--model`, model-dependent
+counts are unknown (`null`).
 
 - Embedding coverage checks input fingerprints, not vector integrity. Discovery evidence is
   directional: inactive or changed endpoints are excluded first, then other methods. Current

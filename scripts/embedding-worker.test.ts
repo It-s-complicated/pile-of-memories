@@ -32,6 +32,46 @@ it("only starts for an explicit opt-in, configured model and supported local boa
   }
 });
 
+it("rejects previews even with inherited opt-ins, and limits Coolify to the canonical production board and model", async () => {
+  const board = "/data/memories.sqlite";
+  const directory = "/data/jina-v5-nano-matching-a75863a1";
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    warn.mockRestore();
+  });
+  vi.stubEnv("LOCAL_EMBEDDINGS", "true");
+  vi.stubEnv("LOCAL_EMBEDDING_MODEL", directory);
+  vi.stubEnv("DATABASE_PATH", board);
+  vi.stubEnv("DATABASE_PREVIEW", "false");
+  vi.stubEnv("COOLIFY_BRANCH", "pull/123/head");
+  vi.stubEnv("COOLIFY_CONTAINER_NAME", "app");
+  expect(startEmbeddingWorker(board)).toBeUndefined();
+  vi.stubEnv("COOLIFY_BRANCH", "main");
+  vi.stubEnv("COOLIFY_CONTAINER_NAME", "app-pr-123");
+  expect(startEmbeddingWorker(board)).toBeUndefined();
+  vi.stubEnv("COOLIFY_CONTAINER_NAME", "app");
+  vi.stubEnv("DATABASE_PREVIEW", "true");
+  expect(startEmbeddingWorker(board)).toBeUndefined();
+  vi.stubEnv("DATABASE_PREVIEW", "false");
+  vi.stubEnv("DATABASE_PATH", "/data/other/../memories.sqlite");
+  expect(startEmbeddingWorker(board)).toBeUndefined();
+  vi.stubEnv("DATABASE_PATH", board);
+  for (const other of [
+    "/data/preview.sqlite",
+    "/data/snapshot/board.sqlite",
+    resolve(".data/mock.sqlite"),
+    resolve(".data/snapshot/board.sqlite"),
+  ])
+    expect(startEmbeddingWorker(other)).toBeUndefined();
+  vi.stubEnv("LOCAL_EMBEDDING_MODEL", "/data/other");
+  expect(startEmbeddingWorker(board)).toBeUndefined();
+  vi.stubEnv("LOCAL_EMBEDDING_MODEL", directory);
+  const stop = startEmbeddingWorker(board);
+  expect(stop).toBeDefined();
+  await stop?.();
+});
+
 function fixture() {
   vi.stubEnv("TYPESAFE_BACKGROUND_JUDGMENT", undefined);
   const directory = mkdtempSync(join(tmpdir(), "local-index-"));
