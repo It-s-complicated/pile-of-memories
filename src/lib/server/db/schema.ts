@@ -71,6 +71,31 @@ export const decisions = sqliteTable(
   ],
 );
 
+export const judgmentKinds = ["shared_theme", "complement", "tension", "evolution"] as const;
+export const judgments = sqliteTable(
+  "relationship_judgments",
+  {
+    firstId: endpoint("first_id"),
+    secondId: endpoint("second_id"),
+    recipe: text().notNull(),
+    fingerprint: text().notNull(),
+    usefulness: real().notNull(),
+    kind: text({ enum: judgmentKinds }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.firstId, t.secondId] }),
+    index("judgment_second").on(t.secondId),
+    check("judgment_pair", sql`${t.firstId} < ${t.secondId}`),
+    check("judgment_probability", sql`${t.usefulness} between 0 and 1`),
+  ],
+);
+
+// Deliberately independent of the cache: deleting cards cannot replenish the budget.
+export const judgmentUsage = sqliteTable("relationship_judgment_usage", {
+  day: text().primaryKey(),
+  attempts: integer().notNull(),
+});
+
 export const labels = sqliteTable(
   "memory_labels",
   {

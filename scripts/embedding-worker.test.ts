@@ -11,6 +11,7 @@ import { localEmbeddings } from "./local-embeddings";
 
 let board: ReturnType<typeof openDatabase>;
 vi.mock("../src/lib/server/db/client", () => ({ getDb: () => board.db }));
+vi.mock("$app/env/private", () => ({ TYPESAFE_API_KEY: "mock" }));
 
 it("only starts for an explicit opt-in, configured model and supported local board", () => {
   const local = resolve(".data/test.sqlite");
@@ -32,6 +33,7 @@ it("only starts for an explicit opt-in, configured model and supported local boa
 });
 
 function fixture() {
+  vi.stubEnv("TYPESAFE_BACKGROUND_JUDGMENT", undefined);
   const directory = mkdtempSync(join(tmpdir(), "local-index-"));
   const boardPath = resolve(`.data/${crypto.randomUUID()}.sqlite`);
   board = openDatabase(boardPath, true);
@@ -133,6 +135,24 @@ it("backfills, catches up on edits during inference, and rechecks replaced model
   boardChanged();
   expect(listCurrentRelationships("a").links).toEqual([]);
 }, 15_000);
+
+it("publishes local results before optional judgment and cancels in-flight work on edits", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(
+    (_url, init) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("cancelled")));
+      }),
+  );
+  const { db } = fixture();
+  vi.stubEnv("TYPESAFE_BACKGROUND_JUDGMENT", "true");
+  vi.stubEnv("TYPESAFE_JUDGMENT_DAILY_CENTS", "1");
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1), { timeout: 5000 });
+  expect(listCurrentRelationships("a").links[0]?.id).toBe("b");
+  db.exec("UPDATE cards SET body='New text' WHERE id='b'");
+  boardChanged();
+  expect(request.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+  expect(listCurrentRelationships("a").links).toEqual([]);
+}, 10_000);
 
 it("bounds distinct neighbors, reuses moves and refreshes changed metadata without inference", async () => {
   vi.useFakeTimers();
