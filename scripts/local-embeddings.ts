@@ -10,13 +10,17 @@ const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
 
 let previous: { revision: string; key: string } | undefined;
 
-function modelFiles(directory: string) {
-  const files = [
+export function localModelFiles(directory: string) {
+  return [
     adapter,
     join(directory, "tokenizer.json"),
     join(directory, "onnx/model.onnx"),
     join(directory, "onnx/model.onnx_data"),
   ];
+}
+
+function modelFiles(directory: string) {
+  const files = localModelFiles(directory);
   const revision = files
     .map((file) => {
       const { dev, ino, size, ctimeNs, mtimeNs } = statSync(file, { bigint: true });

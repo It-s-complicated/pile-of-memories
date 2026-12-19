@@ -2,7 +2,6 @@ import { TYPESAFE_API_KEY } from "$app/env/private";
 import { boolean, choice, decide } from "@tanstack/ai";
 import { createTypesafeDecider } from "@tanstack/ai-typesafe";
 import { and, asc, eq, inArray, lte, or, sql } from "drizzle-orm";
-import { hash } from "node:crypto";
 import { z } from "zod";
 import { getDb } from "./db/client";
 import {
@@ -13,11 +12,17 @@ import {
   judgments,
   judgmentUsage,
 } from "./db/schema";
+import {
+  candidateLimit,
+  eligibleJudgments,
+  judgmentText,
+  pair,
+  promoteJudgments,
+} from "./judgment-ranking";
 import type { listRelationships } from "./relationships";
 
 const model = "jev-1.14.0";
 const recipe = `${model}:pair-v1:${import.meta.env.MODE === "mock" ? "mock" : "live"}`;
-const candidateLimit = 8;
 
 function allowance() {
   if (process.env.TYPESAFE_BACKGROUND_JUDGMENT !== "true" || !TYPESAFE_API_KEY) return 0;
@@ -50,21 +55,7 @@ function activeTexts(ids?: string[]) {
     .from(cards)
     .where(and(eq(cards.archived, false), ids ? inArray(cards.id, ids) : undefined))
     .all();
-  return new Map(
-    rows.map(({ id, title, body }) => [
-      id,
-      { title: title.slice(0, 250), body: body.slice(0, 2000) },
-    ]),
-  );
-}
-
-function pair(texts: ReturnType<typeof activeTexts>, a: string, b: string) {
-  const [firstId, secondId] = a < b ? [a, b] : [b, a];
-  const first = texts.get(firstId);
-  const second = texts.get(secondId);
-  if (!first || !second) return;
-  const state = { first, second };
-  return { firstId, secondId, state, fingerprint: hash("sha256", JSON.stringify(state)) };
+  return new Map(rows.map((row) => [row.id, judgmentText(row)]));
 }
 
 type Pair = NonNullable<ReturnType<typeof pair>>;
@@ -172,12 +163,9 @@ export function startJudgments(method: string) {
 
 type Links = ReturnType<typeof listRelationships>["links"];
 
-// Only promote a few strong judgments. Keep remaining discovery slots in local order.
 export function rankJudgments(seedId: string, links: Links) {
   if (!allowance()) return links;
-  const eligible = links.filter(
-    ({ decision, evidence }) => !decision && evidence && evidence.rank <= candidateLimit,
-  );
+  const eligible = eligibleJudgments(links);
   if (eligible.length < 2) return links;
   const texts = activeTexts([seedId, ...eligible.map((link) => link.id)]);
   const scores = new Map<string, number>();
@@ -193,14 +181,7 @@ export function rankJudgments(seedId: string, links: Links) {
     .all();
   for (const row of rows) {
     const id = row.firstId === seedId ? row.secondId : row.firstId;
-    if (row.usefulness >= 0.7 && pair(texts, seedId, id)?.fingerprint === row.fingerprint)
-      scores.set(id, row.usefulness);
+    if (pair(texts, seedId, id)?.fingerprint === row.fingerprint) scores.set(id, row.usefulness);
   }
-  const promoted = eligible
-    .filter((link) => scores.has(link.id))
-    .sort((a, b) => scores.get(b.id)! - scores.get(a.id)!)
-    .slice(0, 3);
-  const ordered = [...promoted, ...eligible.filter((link) => !promoted.includes(link))];
-  let index = 0;
-  return links.map((link) => (eligible.includes(link) ? ordered[index++]! : link));
+  return promoteJudgments(links, eligible, scores);
 }

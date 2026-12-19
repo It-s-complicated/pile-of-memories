@@ -18,6 +18,11 @@ const vector = z
     return norm > 0 && Number.isFinite(norm);
   }, "Invalid embedding norm");
 
+export function embeddingInput(model: string, { title, body }: { title: string; body: string }) {
+  const text = `${title}\n\n${body}`;
+  return { text, fingerprint: hash("sha256", JSON.stringify([model, text])) };
+}
+
 // Always start from the live board, never from the contents of the disposable cache.
 function activeInputs(board: DatabaseSync, model: string) {
   return drizzle({ client: board })
@@ -26,11 +31,7 @@ function activeInputs(board: DatabaseSync, model: string) {
     .where(eq(cards.archived, false))
     .orderBy(cards.id)
     .all()
-    .map(({ id, title, body }) => {
-      const text = `${title}\n\n${body}`;
-      const fingerprint = hash("sha256", JSON.stringify([model, text]));
-      return { id, title, text, fingerprint };
-    });
+    .map((card) => ({ id: card.id, title: card.title, ...embeddingInput(model, card) }));
 }
 
 function activeMemories(board: DatabaseSync, cache: DatabaseSync, model: string) {

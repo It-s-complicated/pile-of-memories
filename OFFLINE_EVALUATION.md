@@ -1,9 +1,45 @@
 # Blind evaluation of saved rankings
 
-Use Node 26 from the worktree root. No board, model, provider or `.env` is involved.
+Use Node 26 from the worktree root. `evaluate.ts` needs no board, model, provider or `.env`.
 Keep everything private: use regular, unlinked `.data/NAME.json` files in this worktree
 (ignored by Git and Docker). Outputs are new files only, mode `0600`; nothing is printed
 on success. Never commit, upload or serve these files.
+
+## Inspect local discovery and optionally freeze rankings
+
+Stop the server and embedding commands first. Use a trusted local `.data/NAME.sqlite` or
+`.data/snapshot/board.sqlite` only. Keep the files unchanged until the command exits. It opens
+SQLite read-only and immutable; links and leftover WAL, SHM or journal files are refused.
+Don't delete those files to bypass the check. No migrations, `.env`, inference or network.
+
+```sh
+node scripts/discovery.ts .data/mock.sqlite mock
+node scripts/discovery.ts .data/mock.sqlite mock --model /path/to/model --export .data/pack.json
+```
+
+Both print aggregate JSON only. Choose `mock` or `live` explicitly: **both are offline** and
+select only the matching Jev 1.14 pair-v1 cache. Supply the same local model directory as
+[indexing](README.md#offline-related-memories-optional) to check the model hash; otherwise
+model-dependent counts are unknown (`null`).
+
+- Embedding coverage checks input fingerprints, not vector integrity. Discovery evidence is
+  directional: inactive or changed endpoints are excluded first, then other methods. Current
+  means a match for the supplied model and both source fingerprints, **not** proof of a
+  completed pass. `visibleLinks` counts directions after owner choices, including owner-only
+  links. Owner counts are unordered active pairs, with inactive choices counted separately.
+- `judgments.kinds` counts matching active text/recipe cache entries, including low scores and
+  pairs no longer eligible. `eligible` counts distinct undecided pairs in either current top
+  eight. `strong` is the subset of scored pairs at or above 0.7; missing is not negative.
+  Attempts are board-wide background reservations across recipes, not successes or cost.
+  Worker state, last successful pass and failure counts aren't persisted.
+
+Only `--export` writes a file. It requires a supplied model and some current evidence. The
+private pack compares saved `local` order with offline `cached-mock` or `cached-live` promotion,
+using the same owner rules, slots and fallback as relationship reads. Check coverage first:
+partial results and empty rows are retained; the orders may be identical. This measures
+owner-adjusted lists, not independent retrieval quality. All active cards are seeds in creation
+time then ID order. The hash binds that ordered UUID list and exact source fingerprints
+(kind, title, Markdown, tags, topics), not scores or positions. Use the pack with `blind` below.
 
 ## Replay existing judgments
 
