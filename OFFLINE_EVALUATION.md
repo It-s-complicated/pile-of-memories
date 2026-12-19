@@ -2,8 +2,8 @@
 
 Use Node 26 from the worktree root. `evaluate.ts` needs no board, model, provider or `.env`.
 Keep everything private: use regular, unlinked `.data/NAME.json` files in this worktree
-(ignored by Git and Docker). Outputs are new files only, mode `0600`; nothing is printed
-on success. Never commit, upload or serve these files.
+(ignored by Git and Docker). Outputs are new files only, mode `0600`. `evaluate.ts` prints
+nothing on success. Never commit, upload or serve these files.
 
 ## Inspect local discovery and optionally freeze rankings
 
@@ -18,9 +18,9 @@ node scripts/discovery.ts .data/mock.sqlite mock --model /path/to/model --export
 ```
 
 Both print aggregate JSON only. Choose `mock` or `live` explicitly: **both are offline** and
-select only the matching Jev 1.14 pair-v1 cache. Supply the same local model directory as
-[indexing](README.md#offline-related-memories-optional) to check the model hash; otherwise
-model-dependent counts are unknown (`null`).
+select only the matching Jev 1.14 pair-v1 cache. To check the model hash, supply the same
+files used for [indexing](README.md#offline-related-memories-optional) as regular files, not
+symlinks or hard links. Without `--model`, model-dependent counts are unknown (`null`).
 
 - Embedding coverage checks input fingerprints, not vector integrity. Discovery evidence is
   directional: inactive or changed endpoints are excluded first, then other methods. Current
@@ -37,8 +37,9 @@ Only `--export` writes a file. It requires a supplied model and some current evi
 private pack compares saved `local` order with offline `cached-mock` or `cached-live` promotion,
 using the same owner rules, slots and fallback as relationship reads. Check coverage first:
 partial results and empty rows are retained; the orders may be identical. This measures
-owner-adjusted lists, not independent retrieval quality. All active cards are seeds in creation
-time then ID order. The hash binds that ordered UUID list and exact source fingerprints
+owner-adjusted lists before the reader groups and limits them, not independent retrieval
+quality. All active cards are seeds in creation time then ID order. The hash binds that
+ordered UUID list and exact source fingerprints
 (kind, title, Markdown, tags, topics), not scores or positions. Use the pack with `blind` below.
 
 ## Replay existing judgments
