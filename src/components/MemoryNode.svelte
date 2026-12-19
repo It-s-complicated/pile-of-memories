@@ -17,6 +17,7 @@
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor, type MemoryNode } from "#lib/scene.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import RelatedMemories from "./RelatedMemories.svelte";
   import TagEditor from "./TagEditor.svelte";
 
   let { id, data }: NodeProps<MemoryNode> = $props();
@@ -205,8 +206,9 @@
     {@attach board.showCardDialog}
   >
     <form method="dialog">
-      <header><h2 id={`read-memory-${id}`}>{data.title || "Untitled memory"}</h2></header>
+      <header><h2 tabindex="-1" id={`read-memory-${id}`}>{data.title || "Untitled memory"}</h2></header>
       <div class="read-body"><MemoryMarkdown parsed={parsedBody} /></div>
+      <RelatedMemories seedId={id} onleave={closeReader} />
       <footer>
         <button type="button" class="secondary-button" onclick={explore} disabled={!board.canOpenMemories}>Explore from here</button>
         <button
