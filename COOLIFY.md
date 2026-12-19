@@ -83,7 +83,9 @@ code. Do not publish the volume or put model files under `static`, `build` or th
 3. Deploy the reviewed `embeddings` Dockerfile target, one process, runtime-only
    `DATABASE_PATH=/data/memories.sqlite`, `DATABASE_PREVIEW=false`, `LOCAL_EMBEDDINGS=false`
    and `TYPESAFE_BACKGROUND_JUDGMENT=false`. Verify health. In `/app` as `node` (UID 1000),
-   run **once** via a Coolify task or terminal: `node scripts/provision-embeddings.ts`.
+   confirm `printenv COOLIFY_BRANCH COOLIFY_CONTAINER_NAME` shows `main` and the expected
+   production container in the task environment. Run **once** via a Coolify task or terminal:
+   `node scripts/provision-embeddings.ts`.
    Allow outbound HTTPS to Hugging Face and its asset CDN for this command only. It needs no
    token, sends no board content, stages three public files privately on `/data`, verifies
    [pinned SHA-256 digests](scripts/production-embeddings.ts) and renames the complete directory

@@ -11,11 +11,6 @@ const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
 
 let previous: { revision: string; key: string } | undefined;
 
-// Attention memory grows quadratically. Keep the smaller server window in the cache identity.
-function tokenLimit(directory: string) {
-  return directory === productionModel ? "2048" : "8192";
-}
-
 function modelFiles(directory: string, pinned = directory === productionModel) {
   const files = [
     { path: adapter, sha: undefined },
@@ -30,7 +25,7 @@ function modelFiles(directory: string, pinned = directory === productionModel) {
       return [dev, ino, size, ctimeNs, mtimeNs].join(":");
     })
     .join("/");
-  return { files, revision: `${pinned}/${tokenLimit(directory)}/${revision}` };
+  return { files, revision: `${pinned}/${revision}` };
 }
 
 // Reuse the content digest while the same local files are in place.
@@ -38,7 +33,9 @@ export async function modelKey(directory: string, pinned = directory === product
   const { files, revision } = modelFiles(directory, pinned);
   if (previous?.revision === revision) return previous.key;
 
-  const digest = createHash("sha256").update(tokenLimit(directory));
+  const digest = createHash("sha256");
+  // The same adapter has a shorter token window on the shared server.
+  if (pinned) digest.update("--production");
   for (const { path, sha } of files) {
     const part = createHash("sha256");
     for await (const chunk of createReadStream(path)) part.update(chunk);
@@ -87,19 +84,18 @@ export function indexLocal(
   directory: string,
 ) {
   return indexMemories(board, cache, key, (texts) => {
-    const output = execFileSync(
-      "python3",
-      ["-I", "-B", adapter, directory, tokenLimit(directory)],
-      {
-        env: { PATH: process.env.PATH, OPENBLAS_NUM_THREADS: "1" },
-        input: JSON.stringify(texts),
-        encoding: "utf8",
-        stdio: "pipe",
-        timeout: 15 * 60_000,
-        killSignal: "SIGKILL",
-        maxBuffer: 128 * 1024 * 1024,
-      },
-    );
+    const production = directory === productionModel;
+    const args = ["-I", "-B", adapter, directory];
+    if (production) args.push("--production");
+    const output = execFileSync("python3", args, {
+      env: production ? { PATH: process.env.PATH, OPENBLAS_NUM_THREADS: "1" } : process.env,
+      input: JSON.stringify(texts),
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout: 15 * 60_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 128 * 1024 * 1024,
+    });
     if (modelFiles(directory).revision !== previous?.revision || previous.key !== key)
       throw new Error("Model files changed");
     return JSON.parse(output);
