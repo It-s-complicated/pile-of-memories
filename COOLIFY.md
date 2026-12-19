@@ -62,6 +62,64 @@ register `https://<preview-host>/api/auth/callback/pocket-id` on a dedicated tes
 preview issuer, client ID, secret and approved test subject, then redeploy only the preview.
 Verify signed-in behavior and persistence before relying on preview results.
 
+## Optional production indexing
+
+The default `runtime` target stays Python- and model-free. For **personal noncommercial use**
+only, the `embeddings` target adds the Node worker and Python CPU runtime, not weights. It uses
+[Jina AI's jina-embeddings-v5-text-nano-text-matching](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-text-matching/tree/a75863a1a1ada69eda80f20ae26b5f40b4a823bc)
+unchanged under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). No remote model
+code. Do not publish the volume or put model files under `static`, `build` or the build context.
+
+1. Check isolation **before** switching targets. Set explicit preview overrides
+   `LOCAL_EMBEDDINGS=false`, `LOCAL_EMBEDDING_MODEL=` (blank), `TYPESAFE_BACKGROUND_JUDGMENT=false`.
+   Never provision a preview, even if it shares the build target. Do not override Coolify's
+   `COOLIFY_BRANCH` or `COOLIFY_CONTAINER_NAME`: both provisioning and indexing require `main`
+   and a nonempty name without the `-pr-N` suffix, in addition to the exact production settings
+   below. Keep the separate PR volumes and preview database settings above.
+2. Back up the board. Allow ~710 MB for the uncompressed image, ~827 MiB on `/data` for the
+   model plus private cache (~20 KiB/card), WAL, backups and free space. Check host headroom:
+   a synthetic long input peaked around 2 GiB including file cache on Linux amd64. Reserve
+   at least 3 GiB for the app and monitor actual usage; this isn't a hard upper bound.
+3. Deploy the reviewed `embeddings` Dockerfile target, one process, runtime-only
+   `DATABASE_PATH=/data/memories.sqlite`, `DATABASE_PREVIEW=false`, `LOCAL_EMBEDDINGS=false`
+   and `TYPESAFE_BACKGROUND_JUDGMENT=false`. Verify health. In `/app` as `node` (UID 1000),
+   confirm `printenv COOLIFY_BRANCH COOLIFY_CONTAINER_NAME` shows `main` and the expected
+   production container in the task environment. Run **once** via a Coolify task or terminal:
+   `node scripts/provision-embeddings.ts`.
+   Allow outbound HTTPS to Hugging Face and its asset CDN for this command only. It needs no
+   token, sends no board content, stages three public files privately on `/data`, verifies
+   [pinned SHA-256 digests](scripts/production-embeddings.ts) and renames the complete directory
+   into place. Require `Jina v5 Nano model verified` and revision
+   `a75863a1a1ada69eda80f20ae26b5f40b4a823bc`. Rerunning verifies an existing copy offline;
+   a mismatch fails without replacing it. Disable/remove the one-off task.
+4. Set production runtime-only `LOCAL_EMBEDDING_MODEL=/data/jina-v5-nano-matching-a75863a1`
+   and `LOCAL_EMBEDDINGS=true`, restart and verify health. This backfills active cards without
+   a browser. **Local indexing does not authorize external processing**; keep
+   [background judgments](README.md#optional-background-typesafe-judgment) off unless separately
+   authorized. They can transmit existing memories and incur charges.
+
+Unlike the local CLI, production truncates at **2,048 tokens** to bound attention memory and
+uses two ONNX intra-op threads. The token limit is part of the cache key. The worker verifies
+the files before inference and rechecks on change. Never edit them while serving. Monitor memory,
+CPU, disk and counts (`SELECT count(*) FROM relationship_discoveries` in the board and
+`SELECT count(*) FROM embeddings` in `/data/memories.sqlite.embeddings.sqlite`, read-only).
+Health alone doesn't prove indexing. `Local embedding update failed` retries after 1–60 minutes;
+check model verification, free space and the [small-board limits](README.md#automatic-local-indexing)
+including the 15-minute batch deadline. A failed batch doesn't publish new rankings.
+
+**Rollback:** disable both opt-ins, stop the container, return to `runtime` and redeploy. Keep
+the board and backups; stored evidence and owner decisions remain. The vector sidecar and model
+directory are disposable only while stopped. For repair, move a damaged model aside privately
+while stopped; repeat provisioning with indexing off. Remove abandoned `.tmp-` model directories
+only when no provisioning task is running.
+
+**Manual release smoke** (not automatic PR CI; downloads the licensed model): in a clean checkout
+run `docker build --target embeddings -t memories:embeddings .` then
+`bash scripts/smoke-embeddings.sh memories:embeddings`. This uses a fresh disposable volume,
+synthetic long cards and no application network. It checks provisioning, offline verification,
+health, actual inference under a 3 GiB limit and cache reuse on restart. With Podman build using
+`--format docker` to retain the health check.
+
 ## PostgreSQL cutover
 
 One supervised maintenance window. Rehearse on disposable synthetic data first. The v3 JSON export
