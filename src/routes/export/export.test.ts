@@ -26,10 +26,7 @@ const vocabulary: ManagedLabel[] = [
 ];
 
 const { getBoardSnapshot, getRequestEvent } = vi.hoisted(() => ({
-  getBoardSnapshot:
-    vi.fn<
-      () => Promise<{ memories: Card[]; vocabulary: ManagedLabel[]; pendingMemories: object[] }>
-    >(),
+  getBoardSnapshot: vi.fn<typeof import("#lib/server/database.js").getBoardSnapshot>(),
   getRequestEvent: vi.fn(),
 }));
 vi.mock("#lib/server/database.js", () => ({ getBoardSnapshot }));
@@ -40,7 +37,12 @@ import { GET } from "./+server";
 beforeEach(() => {
   vi.resetAllMocks();
   getRequestEvent.mockReturnValue({ locals: { user: { id: "owner" } } });
-  getBoardSnapshot.mockResolvedValue({ memories: [], vocabulary, pendingMemories: [] });
+  getBoardSnapshot.mockResolvedValue({
+    memories: [],
+    vocabulary,
+    pendingMemories: [],
+    relationshipDecisions: [],
+  });
 });
 
 it("downloads every saved field, archived memories and the full label vocabulary", async () => {
@@ -62,9 +64,24 @@ it("downloads every saved field, archived memories and the full label vocabulary
     { ...memory, id: "ef39515f-49b7-483d-84d9-a1f91eec85ab", archived: true },
   ];
   const pendingMemories = [
-    { id: crypto.randomUUID(), body: "Still saved", createdAt: memory.createdAt },
+    {
+      id: crypto.randomUUID(),
+      body: "Still saved",
+      createdAt: new Date(memory.createdAt),
+      title: null,
+      kind: null,
+      sourceIds: null,
+    },
   ];
-  getBoardSnapshot.mockResolvedValue({ memories, vocabulary, pendingMemories });
+  const relationshipDecisions = [
+    { firstId: memory.id, secondId: memories[1].id, decision: "confirmed" as const },
+  ];
+  getBoardSnapshot.mockResolvedValue({
+    memories,
+    vocabulary,
+    pendingMemories,
+    relationshipDecisions,
+  });
   const response = await GET();
   const data = await response.json();
   expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
@@ -73,8 +90,9 @@ it("downloads every saved field, archived memories and the full label vocabulary
   );
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(data).toEqual({
-    version: 3,
-    pendingMemories,
+    version: 4,
+    relationshipDecisions,
+    pendingMemories: [{ ...pendingMemories[0], createdAt: memory.createdAt }],
     exportedAt: expect.any(String),
     memories,
     labels: vocabulary.map(({ usageCount: _usageCount, ...label }) => label),
@@ -87,6 +105,7 @@ it("downloads every saved field, archived memories and the full label vocabulary
 it("exports unused managed definitions even for an empty board", async () => {
   expect(await (await GET()).json()).toMatchObject({
     memories: [],
+    relationshipDecisions: [],
     tags: ["Project"],
     topics: ["AI", "Custom topic"],
   });

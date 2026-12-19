@@ -23,7 +23,16 @@ import { boardChanged } from "./card-changes";
 import { getDb } from "./db/client";
 import { labelKey } from "./db/label-key";
 import { readCards } from "./db/read-cards";
-import { assignments, attempts, captures, cards, events, labels, runs } from "./db/schema";
+import {
+  assignments,
+  attempts,
+  captures,
+  cards,
+  decisions,
+  events,
+  labels,
+  runs,
+} from "./db/schema";
 
 // All board writers take the SQLite writer lock before reading placement,
 // assignments or reviewed positions. No await (or provider call) inside.
@@ -65,6 +74,15 @@ export async function getBoardSnapshot() {
   return getDb().transaction((tx) => ({
     memories: readCards(tx),
     vocabulary: readLabels(tx),
+    relationshipDecisions: tx
+      .select({
+        firstId: decisions.firstId,
+        secondId: decisions.secondId,
+        decision: decisions.decision,
+      })
+      .from(decisions)
+      .orderBy(decisions.firstId, decisions.secondId)
+      .all(),
     pendingMemories: tx
       .select()
       .from(captures)
