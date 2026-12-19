@@ -10,10 +10,12 @@
   "scripts": {
     "dev": "vp dev",
     "dev:mock": "vp dev --mode mock --port 5173 --strictPort",
+    "dev:snapshot": "DEV_SNAPSHOT=1 BETTER_AUTH_URL=http://localhost:5174 vp dev --mode mock --host localhost --port 5174 --strictPort",
     "build": "vp build",
     "preview": "vp preview",
     "start": "node build",
     "db:generate": "drizzle-kit generate",
+    "db:seed": "node scripts/seed.ts",
     "db:backup": "node scripts/backup.ts",
     "db:import": "node scripts/import-postgres.ts",
     "svelte-check": "svelte-check --tsconfig ./tsconfig.json --tsgo-experimental-api",

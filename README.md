@@ -42,7 +42,7 @@ Save edits and apply layout previews before exporting.
 
 Browser preferences (viewport, browse/arrange mode, and list settings), unsaved drafts,
 AI enrichment analytics, and authentication records are not included. This is a data export;
-there is no import/restore flow yet.
+it is not a backup. Only [local development snapshots](#local-development-snapshot) can be seeded from it.
 
 ## Development
 
@@ -84,13 +84,41 @@ leaving the machine.
   first of memory, idea or note that the text mentions, otherwise note. Cards are related when
   they share at least two words of six or more letters.
 
-Mock mode requires `DATABASE_PATH=.data/mock.sqlite`. It persists between runs. To reset it,
+`dev:mock` requires `DATABASE_PATH=.data/mock.sqlite`. It persists between runs. To reset it,
 stop the dev server and remove only that file and its `-wal`, `-shm` and `.lock` siblings.
 
-The mocks live in `src/mocks`, and `src/hooks.server.ts` holds the only switch. The rest of the app
-is unaware of them and production builds contain none of their code. `src/mocks/mocks.test.ts` runs
+The mocks live in `src/mocks`. `src/hooks.server.ts` installs them before auth discovery.
+Production builds contain none of their code. `src/mocks/mocks.test.ts` runs
 the app's real provider calls against the mocks, so it fails when a request changes in a way they
 cannot answer.
+
+### Local development snapshot
+
+To work on a **disposable local copy**, use an unmodified v3 JSON download from [Export](#export).
+Keep it private and outside the checkout. From the worktree root in a clean shell without app
+configuration (in particular, no exported `DATABASE_PATH`), run:
+
+```sh
+vp run db:seed -- /absolute/path/to/memories.json
+vp run dev:snapshot
+```
+
+Open `http://localhost:5174` in a fresh private browser session and choose **Continue with Pocket ID**.
+This runs mock mode on a separate origin with automatic sign-in. Keep it on localhost; **do not
+share, tunnel or deploy it**. Changes persist only in `.data/snapshot/board.sqlite`, separate from
+the normal and mock boards. The server requires an existing snapshot. Do not set `DATABASE_PATH`
+to it. Like any board, it can also leave private data in the browser cache.
+
+Seeding validates the whole export, replaces the fresh database's default vocabulary (including
+unused definitions), and copies active and archived cards with their original Markdown, IDs,
+positions, timestamps and ordered label assignments. Links are checked against the Markdown.
+**Pending captures are counted and skipped**, not published or queued. Keep the source JSON or
+export again after they finish. No accounts, sessions, analytics or worker state are imported.
+There is no network pull, merge, sync or production restore.
+
+The command requires local storage with hard links and refuses an existing `.data/snapshot`
+directory. To start over, stop the server, close the private session and move or delete **only**
+that entire directory, including any sidecars or interrupted staging files. Then seed again.
 
 ## Explore existing cards
 

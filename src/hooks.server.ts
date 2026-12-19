@@ -3,7 +3,6 @@ import { database } from "#lib/server/db/client.js";
 import { startCaptureWorker } from "#lib/server/capture-worker.js";
 import type { Handle } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
-import { auth, isApprovedUser } from "#lib/server/auth.js";
 import {
   PROTECTED_RESOURCE_METADATA_PATHS,
   protectedResourceMetadataResponse,
@@ -47,3 +46,6 @@ export const handle: Handle =
   import.meta.env.MODE === "mock"
     ? (await import("./mocks/server.js")).withMockedServices(boardHandle)
     : boardHandle;
+
+// Better Auth starts OIDC discovery on import. Install mock interception first.
+const { auth, isApprovedUser } = await import("#lib/server/auth.js");

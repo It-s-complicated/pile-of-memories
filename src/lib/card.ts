@@ -102,7 +102,7 @@ export const cardChangesSchema = z
 
 export type CardChanges = z.infer<typeof cardChangesSchema>;
 
-function validDatabaseText(value: string) {
+export function validDatabaseText(value: string) {
   return !value.includes("\0") && value.isWellFormed();
 }
 
