@@ -189,6 +189,28 @@ sidecar while the commands are stopped, then run `index` again.
 To compare already-computed rankings using blind owner judgments, see
 [Offline evaluation](OFFLINE_EVALUATION.md).
 
+### Try a hybrid Explore shortlist offline
+
+```sh
+node scripts/embeddings.ts hybrid .data/mock.sqlite /path/to/model CARD_UUID "What about winter storage?"
+```
+
+This read-only command lists up to 24 candidate IDs and titles for one active seed, **before**
+TypeSafe judgment. The optional question affects text matching only; like the output, it can be
+private (shell history and process arguments). The command never runs Python. It uses the same
+local model files and cache checks as `related`. Missing cache or no current seed vector gives
+the normal Explore shortlist. Edited cards can still qualify by their current text, labels or
+recency, never by an outdated vector.
+
+For the first 16 places, add the reciprocal ranks of positive text/label matches and the top 24
+semantic neighbors. Ties keep the text ranking. Fill up to eight more places by recent edits.
+This is a candidate heuristic, not a relevance score or an owner decision.
+
+Online Explore still uses text, labels and recency alone. To enable the same mix later, pass
+current neighbor UUIDs in descending similarity order as the fourth argument to
+`explorationCandidates` in `suggestRelatedCards`. Use a cheap reader validated against the
+same active cards and model, or omit the IDs. Never hash model files on a request.
+
 ## Tags and topics
 
 Choose **Tags & topics** in **Board tools** to create, edit, or delete labels. **Tags** are broad areas;

@@ -4,8 +4,15 @@ import { createReadStream, lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { drizzle } from "drizzle-orm/node-sqlite";
 import { z } from "zod";
-import { indexMemories, relatedMemories } from "../src/lib/server/embeddings.ts";
+import { explorationInputSchema } from "../src/lib/exploration.ts";
+import { readCards } from "../src/lib/server/db/read-cards.ts";
+import { currentNeighbors, indexMemories, relatedMemories } from "../src/lib/server/embeddings.ts";
+import {
+  CANDIDATE_LIMIT,
+  explorationCandidates,
+} from "../src/lib/server/exploration-candidates.ts";
 
 const path = z
   .string()
@@ -14,6 +21,7 @@ const path = z
 const folder = z.string().min(1);
 const args = z.union([
   z.tuple([z.literal("index"), path, folder]),
+  z.tuple([z.literal("hybrid"), path, folder, z.uuid(), explorationInputSchema.shape.question]),
   z.tuple([
     z.literal("related"),
     path,
@@ -26,7 +34,7 @@ const args = z.union([
 const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
 
 // Fingerprint the actual files, not a mutable directory name or a user-supplied version.
-async function modelKey(directory: string) {
+export async function modelKey(directory: string) {
   const digest = createHash("sha256");
   for (const file of [
     adapter,
@@ -45,9 +53,9 @@ async function main() {
   const parsed = args.safeParse(process.argv.slice(2));
   if (!parsed.success)
     throw new Error(
-      "Usage: node scripts/embeddings.ts (index BOARD MODEL_DIR | related BOARD MODEL_DIR CARD_UUID [LIMIT])\nBOARD: .data/NAME.sqlite or .data/snapshot/board.sqlite",
+      "Usage: node scripts/embeddings.ts (index BOARD MODEL_DIR | related BOARD MODEL_DIR CARD_UUID [LIMIT] | hybrid BOARD MODEL_DIR CARD_UUID [QUESTION])\nBOARD: .data/NAME.sqlite or .data/snapshot/board.sqlite",
     );
-  const [command, boardPath, directory, id, limit] = parsed.data;
+  const [command, boardPath, directory, id, option] = parsed.data;
   const cachePath = `${boardPath}.embeddings.sqlite`;
   const existing = lstatSync(cachePath, { throwIfNoEntry: false });
   if (
@@ -57,10 +65,29 @@ async function main() {
     throw new Error("Expected local files under .data without links");
   if (command === "related" && !existing) throw new Error("Run index first");
 
-  const key = await modelKey(directory);
   using board = new DatabaseSync(boardPath, { readOnly: true });
+  if (command === "hybrid") {
+    using cache = existing ? new DatabaseSync(cachePath, { readOnly: true }) : undefined;
+    const key = cache ? await modelKey(directory) : undefined;
+    // Read labels, text and vector fingerprints against one board snapshot.
+    return drizzle({ client: board }).transaction((tx) => {
+      const cards = readCards(tx);
+      const seed = cards.find((card) => card.id === id && !card.archived);
+      if (!seed) throw new Error("Expected an active seed card");
+      const neighbors =
+        cache && key ? currentNeighbors(board, cache, key, id, CANDIDATE_LIMIT) : undefined;
+      return explorationCandidates(
+        seed,
+        cards,
+        option,
+        neighbors?.map(({ id }) => id),
+      ).map(({ id, title }) => ({ id, title }));
+    });
+  }
+
+  const key = await modelKey(directory);
   using cache = new DatabaseSync(cachePath, { readOnly: command === "related" });
-  if (command === "related") return relatedMemories(board, cache, key, id, limit);
+  if (command === "related") return relatedMemories(board, cache, key, id, option);
   return indexMemories(board, cache, key, (texts) => {
     const output = execFileSync("python3", ["-I", adapter, directory], {
       input: JSON.stringify(texts),
@@ -71,9 +98,11 @@ async function main() {
   });
 }
 
-try {
-  console.log(JSON.stringify(await main(), null, 2));
-} catch (error) {
-  console.error(error instanceof Error ? error.message : "Embedding command failed");
-  process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    console.log(JSON.stringify(await main(), null, 2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Embedding command failed");
+    process.exitCode = 1;
+  }
 }

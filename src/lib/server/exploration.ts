@@ -5,46 +5,14 @@ import { openaiCompatible } from "@tanstack/ai-openai/compatible";
 import * as z from "zod";
 import type { Card } from "../card";
 import { explorationSuggestionSchema, reflectionSchema, type Reflection } from "../exploration";
+import { explorationCandidates } from "./exploration-candidates";
 import { LABEL_MODEL } from "./label-selection";
 
-const CANDIDATE_LIMIT = 24;
 export const REFLECTION_MODEL = "gpt-6-luna";
 const rankedAnswerSchema = z.object({ score: z.number().finite().min(0).max(3) });
 const relationshipSchema = z.object({
   value: explorationSuggestionSchema.shape.relationship.or(z.literal("unrelated")),
 });
-
-// Keep a bounded mix of lexical/label matches and recent cards from elsewhere in the pile.
-// The UI reports the shortlist size and lets the owner add any active card.
-export function explorationCandidates(seed: Card, cards: Card[], question: string): Card[] {
-  const others = cards.filter((card) => !card.archived && card.id !== seed.id);
-  if (others.length <= CANDIDATE_LIMIT) return others;
-  const terms = new Set(
-    `${seed.title} ${seed.body} ${question}`.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [],
-  );
-  const labels = new Set([...seed.tags, ...seed.topics].map((label) => label.toLowerCase()));
-  const ranked = others
-    .map((card) => {
-      const words = new Set(
-        `${card.title} ${card.body}`.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [],
-      );
-      return {
-        card,
-        weight:
-          [...words].filter((word) => terms.has(word)).length +
-          [...card.tags, ...card.topics].filter((label) => labels.has(label.toLowerCase())).length *
-            4,
-      };
-    })
-    .toSorted((a, b) => b.weight - a.weight || a.card.id.localeCompare(b.card.id));
-  const matches = ranked.slice(0, 16).map(({ card }) => card);
-  const ids = new Set(matches.map((card) => card.id));
-  const recent = others
-    .filter((card) => !ids.has(card.id))
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-    .slice(0, 8);
-  return [...matches, ...recent];
-}
 
 export async function suggestRelatedCards(
   seed: Card,

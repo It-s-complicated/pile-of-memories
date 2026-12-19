@@ -19,10 +19,10 @@ import type {
   ExplorationRun,
 } from "../exploration-analytics";
 import type { LabelInput, ManagedLabel } from "../labels";
-import { parseMarkdown } from "../markdown";
 import { boardChanged } from "./card-changes";
 import { getDb } from "./db/client";
 import { labelKey } from "./db/label-key";
+import { readCards } from "./db/read-cards";
 import { assignments, attempts, captures, cards, events, labels, runs } from "./db/schema";
 
 // All board writers take the SQLite writer lock before reading placement,
@@ -33,35 +33,7 @@ export const writeBoard: NodeSQLiteDatabase["transaction"] = (work) => {
   return result;
 };
 
-export function readCards(db: NodeSQLiteDatabase, ids?: string[]): Card[] {
-  const rows = db
-    .select({ card: cards, name: labels.name, kind: labels.kind })
-    .from(cards)
-    .leftJoin(assignments, eq(assignments.cardId, cards.id))
-    .leftJoin(labels, eq(assignments.labelId, labels.id))
-    .where(ids && inArray(cards.id, ids))
-    .orderBy(cards.createdAt, cards.id, assignments.ordinal)
-    .all();
-  const result = new Map<string, Card>();
-  for (const { card: row, name, kind } of rows) {
-    let card = result.get(row.id);
-    if (!card) {
-      const { x, y, createdAt, updatedAt, ...content } = row;
-      card = {
-        ...content,
-        position: { x, y },
-        tags: [],
-        topics: [],
-        links: parseMarkdown(row.body).links,
-        createdAt: new Date(createdAt).toISOString(),
-        updatedAt: new Date(updatedAt).toISOString(),
-      };
-      result.set(row.id, card);
-    }
-    if (name && kind) card[kind === "tag" ? "tags" : "topics"].push(name);
-  }
-  return [...result.values()];
-}
+export { readCards };
 
 export async function findCard(id: string) {
   return readCards(getDb(), [id])[0] ?? null;
