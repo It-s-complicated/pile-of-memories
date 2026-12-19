@@ -1,0 +1,69 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream, lstatSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { indexMemories, relatedMemories } from "../src/lib/server/embeddings.ts";
+
+const adapter = fileURLToPath(new URL("./embed.py", import.meta.url));
+
+let previous: { revision: string; key: string } | undefined;
+
+// Reuse the content digest while the same local files are in place.
+async function modelKey(directory: string) {
+  const files = [
+    adapter,
+    join(directory, "tokenizer.json"),
+    join(directory, "onnx/model.onnx"),
+    join(directory, "onnx/model.onnx_data"),
+  ];
+  const revision = files
+    .map((file) => {
+      const { dev, ino, size, ctimeNs, mtimeNs } = statSync(file, { bigint: true });
+      return [dev, ino, size, ctimeNs, mtimeNs].join(":");
+    })
+    .join("/");
+  if (previous?.revision === revision) return previous.key;
+
+  const digest = createHash("sha256");
+  for (const file of files) {
+    const part = createHash("sha256");
+    for await (const chunk of createReadStream(file)) part.update(chunk);
+    digest.update(part.digest());
+  }
+  previous = { revision, key: digest.digest("hex") };
+  return previous.key;
+}
+
+export async function localEmbeddings(
+  boardPath: string,
+  directory: string,
+  seedId?: string,
+  limit?: number,
+) {
+  const cachePath = `${boardPath}.embeddings.sqlite`;
+  const existing = lstatSync(cachePath, { throwIfNoEntry: false });
+  if (
+    realpathSync(boardPath) !== resolve(boardPath) ||
+    (existing && (!existing.isFile() || existing.nlink !== 1))
+  )
+    throw new Error("Expected local files under .data without links");
+  if (seedId !== undefined && !existing) throw new Error("Run index first");
+
+  const key = await modelKey(directory);
+  using board = new DatabaseSync(boardPath, { readOnly: true });
+  using cache = new DatabaseSync(cachePath, { readOnly: seedId !== undefined });
+  if (seedId !== undefined) return relatedMemories(board, cache, key, seedId, limit);
+  return indexMemories(board, cache, key, (texts) => {
+    const output = execFileSync("python3", ["-I", adapter, directory], {
+      input: JSON.stringify(texts),
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout: 15 * 60_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 128 * 1024 * 1024,
+    });
+    return JSON.parse(output);
+  });
+}

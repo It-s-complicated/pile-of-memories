@@ -3,6 +3,11 @@
 const runtime = globalThis as { boardListeners?: Set<() => void> };
 const listeners = (runtime.boardListeners ??= new Set<() => void>());
 
+export function onBoardChange(notify: () => void) {
+  listeners.add(notify);
+  return () => listeners.delete(notify);
+}
+
 export function boardChanged() {
   for (const notify of listeners) notify();
 }
@@ -13,7 +18,7 @@ export async function* streamCardSnapshots<T>(
 ): AsyncGenerator<T> {
   let changed = Promise.withResolvers<void>();
   const notify = () => changed.resolve();
-  listeners.add(notify);
+  const unsubscribe = onBoardChange(notify);
   signal.addEventListener("abort", notify);
   try {
     while (!signal.aborted) {
@@ -24,7 +29,7 @@ export async function* streamCardSnapshots<T>(
       changed = Promise.withResolvers<void>();
     }
   } finally {
-    listeners.delete(notify);
+    unsubscribe();
     signal.removeEventListener("abort", notify);
   }
 }

@@ -14,10 +14,8 @@ const vector = z
   }, "Invalid embedding norm");
 
 // Always start from the live board, never from the contents of the disposable cache.
-function activeMemories(board: DatabaseSync, cache: DatabaseSync, model: string) {
-  const rows = cache.prepare("SELECT id, fingerprint, vector FROM embeddings").all();
-  const cached = new Map(rows.map((row) => [row.id, row]));
-  const active = drizzle({ client: board })
+function activeInputs(board: DatabaseSync, model: string) {
+  return drizzle({ client: board })
     .select({ id: cards.id, title: cards.title, body: cards.body })
     .from(cards)
     .where(eq(cards.archived, false))
@@ -26,18 +24,23 @@ function activeMemories(board: DatabaseSync, cache: DatabaseSync, model: string)
     .map(({ id, title, body }) => {
       const text = `${title}\n\n${body}`;
       const fingerprint = hash("sha256", JSON.stringify([model, text]));
-      const row = cached.get(id);
-      return {
-        id,
-        title,
-        text,
-        fingerprint,
-        values:
-          row?.fingerprint === fingerprint
-            ? vector.parse(JSON.parse(String(row.vector)))
-            : undefined,
-      };
+      return { id, title, text, fingerprint };
     });
+}
+
+function activeMemories(board: DatabaseSync, cache: DatabaseSync, model: string) {
+  const rows = cache.prepare("SELECT id, fingerprint, vector FROM embeddings").all();
+  const cached = new Map(rows.map((row) => [row.id, row]));
+  const active = activeInputs(board, model).map((card) => {
+    const row = cached.get(card.id);
+    return {
+      ...card,
+      values:
+        row?.fingerprint === card.fingerprint
+          ? vector.parse(JSON.parse(String(row.vector)))
+          : undefined,
+    };
+  });
   return { active, cachedCount: cached.size };
 }
 
@@ -65,12 +68,19 @@ export function indexMemories(
   if (active.some((card) => card.values?.length !== active[0].values?.length))
     throw new Error("Incompatible embedding dimensions");
 
-  // Publish one complete snapshot, also removing vectors for deleted/archived cards.
   if (!missing.length && active.length === cachedCount) return counts;
+  // Cards can change while Python runs. Keep finished work for unaffected
+  // inputs; the post-commit notification will pick up new or changed ones.
+  const current = new Map(
+    activeInputs(board, model).map(({ id, fingerprint }) => [id, fingerprint]),
+  );
   drizzle({ client: cache }).transaction(() => {
     cache.exec("DELETE FROM embeddings");
     const save = cache.prepare("INSERT INTO embeddings (id, fingerprint, vector) VALUES (?, ?, ?)");
-    for (const card of active) save.run(card.id, card.fingerprint, JSON.stringify(card.values));
+    for (const card of active) {
+      if (current.get(card.id) === card.fingerprint)
+        save.run(card.id, card.fingerprint, JSON.stringify(card.values));
+    }
   });
   return counts;
 }

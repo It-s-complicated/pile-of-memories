@@ -1,6 +1,7 @@
 import { building } from "$app/env";
 import { database } from "#lib/server/db/client.js";
 import { startCaptureWorker } from "#lib/server/capture-worker.js";
+import { startEmbeddingWorker } from "#lib/server/embedding-worker.js";
 import type { Handle } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import {
@@ -11,8 +12,9 @@ import {
 // adapter-node initializes the server at process startup, independent of requests.
 export function init() {
   if (!building) {
-    database();
+    const { path } = database();
     startCaptureWorker();
+    startEmbeddingWorker(path);
   }
 }
 
