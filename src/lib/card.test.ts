@@ -212,6 +212,21 @@ describe("memory list", () => {
     expect(memoryListSettingsSchema.safeParse({ sort: "random", tags: [] }).success).toBe(false);
   });
 
+  it("searches titles, Markdown, tags and topics as literal text alongside filters and sorting", () => {
+    const settings = memoryListSettingsSchema.parse({ sort: "title-asc", tags: [] });
+    const results = (text: string) => sortAndFilterCards(cards, settings, text);
+    expect(results("  bETA ")).toEqual([cards[0]]);
+    expect(results("Job")).toEqual([cards[0]]);
+    expect(results("css")).toEqual([cards[1]]);
+    expect(results("[the reference]")).toEqual([cards[1], cards[0]]);
+    expect(results(".*")).toEqual([]);
+    expect(results("   ")).toEqual([cards[1], cards[0]]);
+    expect(sortAndFilterCards(cards, { ...settings, kinds: ["note"] }, "reference")).toEqual([
+      cards[0],
+    ]);
+    expect(sortAndFilterCards(cards, { ...settings, tags: ["css"] }, "Beta")).toEqual([]);
+  });
+
   it("matches any selected kind and defaults to no kind filter", () => {
     expect(
       sortAndFilterCards(cards, { sort: "title-asc", kinds: ["note"], tags: [] }).map(

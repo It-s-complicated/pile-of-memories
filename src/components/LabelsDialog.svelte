@@ -8,7 +8,7 @@
   import type { RemoteFormEnhanceInstance } from "$app/server";
   import type { z } from "zod";
   import type { saveLabelSchema } from "#lib/labels.js";
-  import { saveLabel, deleteLabel } from "#lib/labels.remote.js";
+  import { saveLabel, deleteLabel, mergeLabels } from "#lib/labels.remote.js";
   import { getErrorMessage } from "#lib/errors.js";
   import { showModal } from "#lib/dialog.js";
   import { getPrimaryTagAccent, getTopicTagColor } from "#lib/scene.js";
@@ -36,9 +36,51 @@
   let kind = $derived(labelForm.fields.kind.value() ?? filter);
   let saveError = $state("");
   let status = $state("");
-  let busy = $derived(labelForm.pending > 0 || deleteLabel.pending > 0);
+  let busy = $derived(labelForm.pending > 0 || deleteLabel.pending > 0 || mergeLabels.pending > 0);
   let visibleLabels = $derived(labels.filter((label) => label.kind === filter));
   let editingLabel = $derived(labels.find(({ id }) => id === editingId));
+
+  let merging = $state(false);
+  let sourceIds = $state<string[]>([]);
+  let targetId = $state("");
+  let newName = $state("");
+  let sources = $derived(visibleLabels.filter(({ id }) => sourceIds.includes(id)));
+  let targetName = $derived(
+    targetId ? visibleLabels.find(({ id }) => id === targetId)?.name : newName.trim(),
+  );
+
+  function startMerge(): void {
+    sourceIds = [];
+    targetId = "";
+    newName = "";
+    saveError = "";
+    status = "";
+    merging = true;
+  }
+
+  async function merge(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (busy || !ready || !sources.length || !targetName) return;
+    const name = targetName;
+    const names = sources.map((label) => `“${label.name}”`).join(", ");
+    if (!confirm(
+      `Replace ${names} with “${name}” on all cards, including archived cards? This deletes the selected labels and their descriptions. This cannot be undone.`,
+    )) return;
+    saveError = "";
+    try {
+      await mergeLabels({
+        kind: filter,
+        sourceIds: sources.map(({ id }) => id),
+        target: targetId ? { id: targetId } : { name, description: "" },
+      });
+      merging = false;
+      edit();
+      status = `Merged into “${name}”.`;
+      if (!connected) await onreconnect();
+    } catch (caught) {
+      saveError = getErrorMessage(caught, "Could not merge. Please try again.");
+    }
+  }
 
   function edit(label?: ManagedLabel): void {
     labelForm.element?.reset();
@@ -60,7 +102,6 @@
     saveError = "";
     status = "";
     try {
-      // PostgreSQL notifications update the live catalog; avoid invalidating the whole board.
       if (!await form.submit().updates()) return;
       filter = form.result?.kind ?? kind;
       edit();
@@ -94,7 +135,7 @@
   aria-labelledby="labels-title"
   oncancel={(event) => {
     event.preventDefault();
-    onclose();
+    if (!busy) onclose();
   }}
   {@attach showModal}
 >
@@ -104,6 +145,12 @@
     <button type="button" class="secondary-button" onclick={onclose} disabled={busy}>Done</button>
   </header>
 
+  {#if ready && !loadError && !connected}
+    <p class="load-error" role="status">
+      Live label updates paused. Showing the last received catalog.
+      <button type="button" class="secondary-button" onclick={onreconnect}>Reconnect</button>
+    </p>
+  {/if}
   {#if loadError}
     <p class="load-error" role="alert">
       Could not load your labels.
@@ -111,13 +158,61 @@
     </p>
   {:else if !ready}
     <p class="load-error" role="status">Loading tags and topics…</p>
-  {:else}
-    {#if !connected}
-      <p class="load-error" role="status">
-        Live label updates paused. Showing the last received catalog.
-        <button type="button" class="secondary-button" onclick={onreconnect}>Reconnect</button>
+  {:else if merging}
+    <form onsubmit={merge}>
+      <fieldset disabled={busy}>
+        <legend>Choose {filter}s to replace · {sources.length} selected</legend>
+        <div class="merge-sources">
+          {#each visibleLabels as label (label.id)}
+            <label>
+              <input
+                type="checkbox"
+                value={label.id}
+                bind:group={sourceIds}
+                disabled={label.id === targetId}
+              />
+              {label.name}
+              <span class="usage">{label.usageCount} {label.usageCount === 1 ? "card" : "cards"}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <label class="memory-field">
+        <span>Merge into</span>
+        <select bind:value={targetId} disabled={busy}>
+          <option value="">New {filter}</option>
+          {#each visibleLabels as label (label.id)}
+            <option value={label.id} disabled={sourceIds.includes(label.id)}>{label.name}</option>
+          {/each}
+        </select>
+      </label>
+      {#if !targetId}
+        <label class="memory-field">
+          <span>New {filter} name</span>
+          <input bind:value={newName} maxlength={MAX_LABEL_LENGTH} required disabled={busy} />
+        </label>
+      {/if}
+      <p class="field-help">
+        Active and archived cards keep one copy of the chosen {filter}. To find a replaced name later,
+        it must appear in the card’s title, text or remaining labels.
       </p>
-    {/if}
+      {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+      <footer>
+        <button
+          type="button"
+          class="secondary-button"
+          disabled={busy}
+          onclick={() => {
+            merging = false;
+            saveError = "";
+          }}
+        >Cancel</button>
+        <button type="submit" class="card-button" disabled={busy || !sources.length || !targetName}>
+          {busy ? "Merging…" : `Merge ${filter}s`}
+        </button>
+      </footer>
+    </form>
+  {:else}
     <div class="manager-body">
       <section class="catalog" aria-label="Label catalog">
         <div class="catalog-controls" aria-label="Label type">
@@ -128,13 +223,19 @@
             Topics · {labels.filter(({ kind }) => kind === "topic").length}
           </button>
           <button type="button" class="secondary-button" onclick={() => edit()} disabled={busy}>New {filter}</button>
+          <button
+            type="button"
+            class="secondary-button"
+            onclick={startMerge}
+            disabled={busy || !visibleLabels.length}
+          >Merge {filter}s</button>
         </div>
         {#if visibleLabels.length}
           <ul class="label-list">
             {#each visibleLabels as label (label.id)}
               <li>
                 <div>
-                  <span class:primary={label.kind === "tag"} class="label-name"
+                  <span class={["label-name", { primary: label.kind === "tag" }]}
                     style:--label-color={label.kind === "tag" ? getPrimaryTagAccent(label.name) : getTopicTagColor(label.name)}
                   >{label.name}</span>
                   <span class="usage">{label.usageCount} {label.usageCount === 1 ? "card" : "cards"}</span>
@@ -235,6 +336,23 @@
     grid-row: 1;
     align-self: start;
   }
+  .merge-sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+    max-height: 32dvh;
+    overflow: auto;
+  }
+  .merge-sources label {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.6rem 0.25rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .merge-sources input {
+    accent-color: var(--theme-ink);
+  }
   .manager-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(16rem, 21rem);
@@ -323,12 +441,13 @@
     padding: 0;
   }
   .field-help {
+    overflow-wrap: anywhere;
     margin: 0;
     color: var(--muted);
     font-size: 0.8rem;
     line-height: 1.5;
   }
-  .labels-dialog footer {
+  .label-form footer {
     background: var(--sheet);
   }
   .error {

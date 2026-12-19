@@ -1,12 +1,13 @@
 import { command, form, getRequestEvent, query } from "$app/server";
 import { error, invalid } from "@sveltejs/kit";
 import * as z from "zod";
-import { deleteLabelSchema, saveLabelSchema } from "#lib/labels.js";
+import { deleteLabelSchema, mergeLabelsSchema, saveLabelSchema } from "#lib/labels.js";
 import {
   createLabel as createLabelInDatabase,
   updateLabel as updateLabelInDatabase,
   deleteLabel as deleteLabelInDatabase,
   listLabels,
+  mergeLabels as mergeLabelsInDatabase,
 } from "#lib/server/database.js";
 import { streamCardSnapshots } from "#lib/server/card-changes.js";
 import { requirePrivateBoard } from "#lib/server/private-board.js";
@@ -45,4 +46,15 @@ export const deleteLabel = command(deleteLabelSchema, async ({ id }) => {
   requirePrivateBoard();
   const removed = await deleteLabelInDatabase(id).catch(databaseFailure);
   if (!removed) error(404, "This tag or topic no longer exists.");
+});
+
+export const mergeLabels = command(mergeLabelsSchema, async (input) => {
+  requirePrivateBoard();
+  const merged = await mergeLabelsInDatabase(input).catch((caught) => {
+    if (databaseErrorSchema.safeParse(caught).data?.code === "duplicate_label") {
+      error(409, "That name is taken. Select the existing label or choose a different name.");
+    }
+    databaseFailure();
+  });
+  if (!merged) error(409, "Choose distinct labels of the same type from the current catalog.");
 });

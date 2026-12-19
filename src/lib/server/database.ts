@@ -1,4 +1,4 @@
-import { and, isNull, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, isNull, count, eq, inArray, isNotNull, min, notInArray } from "drizzle-orm";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import {
   cardChangesSchema,
@@ -18,7 +18,7 @@ import type {
   ExplorationEvent,
   ExplorationRun,
 } from "../exploration-analytics";
-import type { LabelInput, ManagedLabel } from "../labels";
+import type { LabelInput, ManagedLabel, MergeLabelsInput } from "../labels";
 import { boardChanged } from "./card-changes";
 import { getDb } from "./db/client";
 import { labelKey } from "./db/label-key";
@@ -100,13 +100,16 @@ export async function getBoardSnapshot() {
   }));
 }
 
-function touchAssigned(db: NodeSQLiteDatabase, id: string) {
+function touchAssigned(db: NodeSQLiteDatabase, ids: string[]) {
   db.update(cards)
     .set({ updatedAt: Date.now() })
     .where(
       inArray(
         cards.id,
-        db.select({ id: assignments.cardId }).from(assignments).where(eq(assignments.labelId, id)),
+        db
+          .select({ id: assignments.cardId })
+          .from(assignments)
+          .where(inArray(assignments.labelId, ids)),
       ),
     )
     .run();
@@ -120,14 +123,16 @@ function labelValues(db: NodeSQLiteDatabase, label: LabelInput, id?: string) {
   return { ...label, nameKey };
 }
 
-export async function createLabel(label: LabelInput): Promise<ManagedLabel> {
-  return writeBoard((tx) => {
-    const id = crypto.randomUUID();
-    tx.insert(labels)
-      .values({ id, ...labelValues(tx, label) })
-      .run();
-    return { id, ...label, usageCount: 0 };
-  });
+function insertLabel(db: NodeSQLiteDatabase, label: LabelInput): ManagedLabel {
+  const id = crypto.randomUUID();
+  db.insert(labels)
+    .values({ id, ...labelValues(db, label) })
+    .run();
+  return { id, ...label, usageCount: 0 };
+}
+
+export async function createLabel(label: LabelInput) {
+  return writeBoard((tx) => insertLabel(tx, label));
 }
 export async function updateLabel(id: string, label: LabelInput) {
   return writeBoard((tx) => {
@@ -137,14 +142,51 @@ export async function updateLabel(id: string, label: LabelInput) {
       .set(labelValues(tx, label, id))
       .where(eq(labels.id, id))
       .run();
-    if (before.name !== label.name || before.kind !== label.kind) touchAssigned(tx, id);
+    if (before.name !== label.name || before.kind !== label.kind) touchAssigned(tx, [id]);
     return readLabels(tx).find((entry) => entry.id === id) ?? null;
   });
 }
 export async function deleteLabel(id: string) {
   return writeBoard((tx) => {
-    touchAssigned(tx, id);
+    touchAssigned(tx, [id]);
     return !!tx.delete(labels).where(eq(labels.id, id)).run().changes;
+  });
+}
+
+export async function mergeLabels({ kind, sourceIds, target }: MergeLabelsInput) {
+  return writeBoard((tx) => {
+    const ids = "id" in target ? [...sourceIds, target.id] : sourceIds;
+    const matches = tx
+      .select({ count: count() })
+      .from(labels)
+      .where(and(eq(labels.kind, kind), inArray(labels.id, ids)))
+      .get();
+    // Every ID must still exist, be distinct and belong to the selected kind.
+    if (!sourceIds.length || matches?.count !== ids.length) return false;
+
+    const targetId = "id" in target ? target.id : insertLabel(tx, { ...target, kind }).id;
+    touchAssigned(tx, sourceIds);
+
+    // Keep an existing target in place. Otherwise reuse the first source slot
+    // so even a full card can merge without disturbing other labels.
+    const existing = tx
+      .select({ id: assignments.cardId })
+      .from(assignments)
+      .where(eq(assignments.labelId, targetId));
+    const slots = tx
+      .select({ cardId: assignments.cardId, first: min(assignments.ordinal).as("first") })
+      .from(assignments)
+      .where(and(inArray(assignments.labelId, sourceIds), notInArray(assignments.cardId, existing)))
+      .groupBy(assignments.cardId)
+      .as("slots");
+    tx.update(assignments)
+      .set({ labelId: targetId })
+      .from(slots)
+      .where(and(eq(assignments.cardId, slots.cardId), eq(assignments.ordinal, slots.first)))
+      .run();
+    // The remaining source assignments cascade away with their labels.
+    tx.delete(labels).where(inArray(labels.id, sourceIds)).run();
+    return true;
   });
 }
 

@@ -29,14 +29,18 @@
     tags: [],
   } satisfies MemoryListSettings;
   let { cards, onclose, onlocate }: Props = $props();
-  let settings = $state<MemoryListSettings>(getStoredSettings());
-  let visibleCards = $derived(sortAndFilterCards(cards, settings));
+  let stored = $state<MemoryListSettings>(getStoredSettings());
+  let search = $state("");
   let availableTags = $derived(
-    canonicalizeLabels([
-      ...settings.tags,
-      ...cards.flatMap((card) => [...card.tags, ...card.topics]),
-    ]).toSorted((a, b) => a.localeCompare(b)),
+    canonicalizeLabels(cards.flatMap((card) => [...card.tags, ...card.topics]))
+      .toSorted((a, b) => a.localeCompare(b)),
   );
+  // A saved filter for a merged or deleted label must not hide every result.
+  let settings = $derived.by(() => {
+    const selected = new Set(stored.tags.map((tag) => tag.toLowerCase()));
+    return { ...stored, tags: availableTags.filter((tag) => selected.has(tag.toLowerCase())) };
+  });
+  let visibleCards = $derived(sortAndFilterCards(cards, settings, search));
 
   function getStoredSettings(): MemoryListSettings {
     try {
@@ -50,7 +54,7 @@
   }
 
   function saveSettings(next: MemoryListSettings): void {
-    settings = next;
+    stored = next;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   }
 
@@ -62,11 +66,10 @@
   }
 
   function toggleTag(tag: string): void {
-    const selected = settings.tags.some((value) => value.toLowerCase() === tag.toLowerCase());
     saveSettings({
       ...settings,
-      tags: selected
-        ? settings.tags.filter((value) => value.toLowerCase() !== tag.toLowerCase())
+      tags: settings.tags.includes(tag)
+        ? settings.tags.filter((value) => value !== tag)
         : [...settings.tags, tag],
     });
   }
@@ -94,7 +97,16 @@
     </header>
 
     <div class="list-controls">
-      <label class="sort-control">
+      <label class="memory-field">
+        <span>Search</span>
+        <input
+          type="search"
+          placeholder="Title, text, tag or topic"
+          bind:value={search}
+          onkeydown={(event) => { if (event.key === "Enter") event.preventDefault(); }}
+        />
+      </label>
+      <label class="memory-field">
         <span>Sort</span>
         <select value={settings.sort} onchange={changeSort}>
           <option value="updated-desc">Recently updated</option>
@@ -124,27 +136,18 @@
 
       {#if availableTags.length}
         <fieldset>
-          <legend>Filter by tag · matches any</legend>
+          <legend>Filter by tag or topic · matches any</legend>
           <div class="tag-filters">
             {#each availableTags as tag (tag.toLowerCase())}
               <label>
                 <input
                   type="checkbox"
-                  checked={settings.tags.some(
-                    (selected) => selected.toLowerCase() === tag.toLowerCase(),
-                  )}
+                  checked={settings.tags.includes(tag)}
                   onchange={() => toggleTag(tag)}
                 />
                 <span>{tag}</span>
               </label>
             {/each}
-            {#if settings.tags.length}
-              <button
-                type="button"
-                class="clear-filters"
-                onclick={() => saveSettings({ ...settings, tags: [], kinds: [] })}
-              >Clear filters</button>
-            {/if}
           </div>
         </fieldset>
       {/if}
@@ -193,11 +196,21 @@
       </ol>
     {:else}
       <p class="empty-list">
-        {cards.length ? "No memories match the selected tags." : "No memories yet."}
+        {cards.length ? "No memories match your search or filters." : "No memories yet."}
       </p>
     {/if}
 
     <footer>
+      {#if search || settings.tags.length || settings.kinds.length}
+        <button
+          type="button"
+          class="clear-filters"
+          onclick={() => {
+            search = "";
+            saveSettings({ ...settings, tags: [], kinds: [] });
+          }}
+        >Clear filters</button>
+      {/if}
       <button type="submit" class="card-button">Done</button>
     </footer>
   </form>
@@ -237,7 +250,8 @@
 
   .list-controls {
     display: grid;
-    grid-template-columns: minmax(12rem, 0.35fr) 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.6fr) 1fr;
+    align-items: start;
     gap: 1rem;
   }
 
@@ -245,32 +259,11 @@
     grid-column: 1 / -1;
   }
 
-  .sort-control {
-    display: grid;
-    align-content: start;
-    gap: 0.35rem;
-  }
-
-  .sort-control > span,
-  legend {
-    font-family: var(--font-label);
-    font-size: 0.68rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-
-  select {
-    width: 100%;
-    border: 1px solid var(--hairline);
-    border-radius: 3px;
-    padding: 0.65rem;
-    color: var(--text);
+  .memory-field select {
     background: var(--paper);
   }
 
-  select:focus-visible,
-  input:focus-visible,
+  .tag-filters input:focus-visible,
   button:focus-visible {
     outline: 2px solid color-mix(in oklch, var(--theme-ink) 55%, var(--paper));
     outline-offset: 2px;
@@ -289,6 +282,8 @@
   }
 
   .tag-filters {
+    max-height: 20dvh;
+    overflow: auto;
     display: flex;
     flex-wrap: wrap;
     gap: 0.45rem 0.8rem;

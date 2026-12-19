@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { openDatabase } from "./db/migrate";
-import type { Card, CardInput } from "../card";
+import { sortAndFilterCards, type Card, type CardInput } from "../card";
 import {
   createLabel,
   deleteLabel,
@@ -15,6 +15,7 @@ import {
   recordEnrichmentAttemptSucceeded,
   listCards,
   listLabels,
+  mergeLabels,
   removeCard,
   updateCard,
   updateCardPositions,
@@ -545,6 +546,113 @@ describe("SQLite card integration", () => {
     ).not.toHaveProperty("links");
     expect((await listCards())[0].links).toEqual(["https://example.com"]);
     expect((await updateCard(FIRST_ID, { body: "No links" }))?.links).toEqual([]);
+  });
+
+  it("streams the merged vocabulary and cards, preserving searchable text and label order", async () => {
+    const vue = await createLabel({ kind: "topic", name: "Vue tips", description: "" });
+    const react = await createLabel({ kind: "topic", name: "React tips", description: "" });
+    const target = { name: "UI Frameworks", description: "Building interfaces" };
+    await insertCard({
+      ...input(FIRST_ID),
+      body: "Vue and React",
+      topics: ["CSS", vue.name, "Vue", react.name],
+    });
+    await insertCard({ ...input(SECOND_ID), archived: true, topics: [react.name] });
+    board.db.$client.exec("UPDATE cards SET updated_at=0");
+
+    const controller = new AbortController();
+    const cardStream = streamCardSnapshots(listCards, controller.signal);
+    const catalog = streamCardSnapshots(listLabels, controller.signal);
+    try {
+      await cardStream.next();
+      await catalog.next();
+      await mergeLabels({ kind: "topic", sourceIds: [react.id, vue.id], target });
+      const cards = await nextSnapshot(cardStream);
+      expect(cards).toMatchObject([
+        {
+          body: "Vue and React",
+          topics: ["CSS", target.name, "Vue"],
+          updatedAt: expect.not.stringContaining("1970"),
+        },
+        { archived: true, topics: [target.name], updatedAt: expect.not.stringContaining("1970") },
+      ]);
+      expect(
+        sortAndFilterCards(cards, { sort: "title-asc", kinds: [], tags: [target.name] }, "React"),
+      ).toEqual([cards[0]]);
+      const { value: labels } = await catalog.next();
+      expect(labels).toContainEqual({
+        ...target,
+        id: expect.any(String),
+        kind: "topic",
+        usageCount: 2,
+      });
+      expect(labels).not.toContainEqual(expect.objectContaining({ id: vue.id }));
+      expect(labels).not.toContainEqual(expect.objectContaining({ id: react.id }));
+    } finally {
+      controller.abort();
+      await cardStream.return(undefined);
+      await catalog.return(undefined);
+    }
+  });
+
+  it("keeps an existing target once and removes unused sources without editing unrelated cards", async () => {
+    const source = await createLabel({ kind: "tag", name: "Library", description: "" });
+    const unused = await createLabel({ kind: "tag", name: "Unused", description: "" });
+    const target = await createLabel({ kind: "tag", name: "Software", description: "Keep me" });
+    await insertCard({ ...input(FIRST_ID), tags: [source.name, "Job", target.name] });
+    const other = await insertCard({ ...input(SECOND_ID), tags: [target.name] });
+    await mergeLabels({
+      kind: "tag",
+      sourceIds: [source.id, unused.id],
+      target: { id: target.id },
+    });
+    expect((await findCard(FIRST_ID))?.tags).toEqual(["Job", target.name]);
+    expect(await findCard(SECOND_ID)).toEqual(other);
+    const labels = await listLabels();
+    expect(labels).toContainEqual({ ...target, usageCount: 2 });
+    expect(labels).not.toContainEqual(unused);
+  });
+
+  it("rejects stale, repeated, mixed-kind and duplicate-name merges without changing the board", async () => {
+    const tag = await createLabel({ kind: "tag", name: "Area", description: "" });
+    const topic = await createLabel({ kind: "topic", name: "Subject", description: "" });
+    await insertCard({ ...input(FIRST_ID), tags: [tag.name], topics: [topic.name] });
+    const before = await getBoardSnapshot();
+    const merge = {
+      kind: "tag" as const,
+      sourceIds: [tag.id],
+      target: { name: "New area", description: "" },
+    };
+    for (const id of [MISSING_ID, tag.id, topic.id]) {
+      expect(await mergeLabels({ ...merge, sourceIds: [tag.id, id] })).toBe(false);
+      expect(await mergeLabels({ ...merge, target: { id } })).toBe(false);
+    }
+    await expect(
+      mergeLabels({ ...merge, target: { name: "SUBJECT", description: "" } }),
+    ).rejects.toMatchObject({ code: "duplicate_label" });
+    expect(await getBoardSnapshot()).toEqual(before);
+  });
+
+  it("rolls back the new target and all card changes if source deletion fails", async () => {
+    const source = await createLabel({ kind: "topic", name: "Keep", description: "" });
+    await insertCard({ ...input(FIRST_ID), topics: [source.name] });
+    const before = await getBoardSnapshot();
+    board.db.$client.exec(`
+      CREATE TEMP TRIGGER prevent_deletion BEFORE DELETE ON memory_labels
+      BEGIN SELECT RAISE(ABORT, 'Deletion failed'); END;
+    `);
+    try {
+      await expect(
+        mergeLabels({
+          kind: "topic",
+          sourceIds: [source.id],
+          target: { name: "Replacement", description: "" },
+        }),
+      ).rejects.toThrow();
+      expect(await getBoardSnapshot()).toEqual(before);
+    } finally {
+      board.db.$client.exec("DROP TRIGGER prevent_deletion");
+    }
   });
 
   it("streams committed MCP writes and label changes to both queries, but not rolled-back edits", async () => {

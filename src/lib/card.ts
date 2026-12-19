@@ -52,14 +52,23 @@ export const memoryListSettingsSchema = z
   .strict();
 export type MemoryListSettings = z.infer<typeof memoryListSettingsSchema>;
 
-export function sortAndFilterCards(cards: Card[], settings: MemoryListSettings): Card[] {
+export function sortAndFilterCards(
+  cards: Card[],
+  settings: MemoryListSettings,
+  search = "",
+): Card[] {
+  const query = search.trim().toLowerCase();
   const selectedKinds = new Set(settings.kinds);
   const selectedTags = new Set(settings.tags.map((tag) => tag.toLowerCase()));
   const filtered = cards.filter(
     (card) =>
       (selectedKinds.size === 0 || selectedKinds.has(card.kind)) &&
       (selectedTags.size === 0 ||
-        [...card.tags, ...card.topics].some((tag) => selectedTags.has(tag.toLowerCase()))),
+        [...card.tags, ...card.topics].some((tag) => selectedTags.has(tag.toLowerCase()))) &&
+      (!query ||
+        [card.title, card.body, ...card.tags, ...card.topics].some((text) =>
+          text.toLowerCase().includes(query),
+        )),
   );
 
   return filtered.toSorted((a, b) => {
