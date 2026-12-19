@@ -13,10 +13,11 @@ const questionSchema = z.discriminatedUnion("type", [
 type Question = z.infer<typeof questionSchema>;
 
 const textSchema = z.object({ title: z.string().default(""), body: z.string().default("") });
-// The two states the app sends: a memory to label, or a seed card with candidates to relate.
+// Labeling, interactive Explore, and background pair judgment.
 const stateSchema = z.union([
   z.object({ memory: z.string(), title: z.string().default("") }),
   z.object({ seed: textSchema, question: z.string(), candidates: z.array(textSchema) }),
+  z.strictObject({ first: textSchema.strict(), second: textSchema.strict() }),
 ]);
 type State = z.infer<typeof stateSchema>;
 
@@ -66,6 +67,16 @@ function answer(key: string, question: Question, state: State) {
     const label = /^Is ("(?:[^"\\]|\\.)*")/.exec(question.instructions)?.[1];
     if (question.type !== "noul" || !label) throw new Error(`Unexpected label question "${key}"`);
     return { type: "noul", noul: mentions(text, z.string().parse(JSON.parse(label))) ? 0.9 : 0.1 };
+  }
+
+  if ("first" in state) {
+    if (key === "kind" && question.type === "choice") return choose(question, "shared_theme");
+    if (key !== "useful" || question.type !== "noul") throw new Error("Unexpected pair question");
+    const words = longWords(`${state.first.title} ${state.first.body}`);
+    const shared = [...longWords(`${state.second.title} ${state.second.body}`)].filter((word) =>
+      words.has(word),
+    );
+    return { type: "noul", noul: shared.length >= 2 ? 0.9 : 0.1 };
   }
 
   const candidate = state.candidates[Number(/^(?:relevance|relationship)_(\d+)$/.exec(key)?.[1])];

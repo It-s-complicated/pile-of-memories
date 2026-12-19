@@ -229,6 +229,43 @@ remove [relationships](DATABASE_SCHEMA.md#relationships).
 To compare already-computed rankings using blind owner judgments, see
 [Offline evaluation](OFFLINE_EVALUATION.md).
 
+### Optional background TypeSafe judgment
+
+**Off by default.** Local indexing alone sends nothing to TypeSafe. To opt in, set these
+additional shell variables for the server process, with local indexing enabled and a
+`TYPESAFE_API_KEY` configured. Restart to apply changes. Try this first with `dev:mock`:
+the tracked TypeSafe mock uses shared words instead of calling the provider.
+
+```sh
+TYPESAFE_BACKGROUND_JUDGMENT=true TYPESAFE_JUDGMENT_DAILY_CENTS=1 \
+  LOCAL_EMBEDDINGS=true LOCAL_EMBEDDING_MODEL=/path/to/model pnpm exec vp run dev:mock
+```
+
+Outside mock mode this **proactively sends private content, including existing memories**,
+even when no browser is open. Each request sends two active cards' titles (first 250 UTF-16
+code units each) and Markdown (first 2,000 each), not IDs, labels, positions or owner choices.
+The top eight local neighbors per seed are eligible, nearest ranks first across seeds.
+A pair is judged once in canonical order, not once per direction. Already decided pairs
+are skipped. A board change cancels pending work; it cannot retract text already sent.
+
+Jev 1.14 estimates usefulness and classifies the possible link as shared theme, complement,
+tension or evolution. The kind is a hypothesis, not a confirmed link. On the next read, up
+to three undecided matches at or above 0.7 usefulness move forward in probability order.
+The rest keep their local order; nothing is filtered out by the model. Local cosine scores
+and owner decisions stay separate. No generative calls. Unset the flag and restart for
+local-only ordering. Cached judgments remain in SQLite and are reused only for the same
+sent text, model, recipe and mock/live mode.
+
+The daily limit must be **1–99 whole US cents**; missing/invalid settings disable judgment.
+This is a per-board request cap, not an account billing control. It allows **three attempts
+per cent per UTC day**, conservatively assuming the full 65,536 input tokens per call at
+[Jev 1.14's published $0.042 per million input tokens](https://docs.typesafe.ai/go/models)
+and free output. Recheck pricing before enabling. Each attempt is charged against this
+allowance before sending, even on failure, cancellation or restart. Exhaustion pauses until
+UTC midnight. A provider failure leaves local discovery usable and pauses judgment until
+the next successful discovery pass or restart. Other TypeSafe uses (capture and interactive
+Explore) do not share this limit. No live processing is enabled by installing the update.
+
 ### Try a hybrid Explore shortlist offline
 
 ```sh

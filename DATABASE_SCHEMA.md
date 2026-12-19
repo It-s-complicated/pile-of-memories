@@ -72,6 +72,19 @@ The additive migration follows the normal verified pre-upgrade backup path above
 content export's links are URLs parsed from Markdown, **not** relationships. Only a full
 [SQLite backup](COOLIFY.md#backups-and-restore) retains both tables, including rejections.
 
+### Optional background judgments
+
+`relationship_judgments` caches one result per canonical unordered card pair, with a
+versioned model/recipe, hash of the exact text sent, usefulness probability and conditional
+relationship kind. It contains no card text. Both foreign keys cascade on deletion. Replacing
+local discovery results does not erase the cache or owner decisions. Only matching cache
+entries for current eligible evidence can affect ordering, never eligibility or owner choices.
+
+`relationship_judgment_usage` counts attempted background requests per UTC date, reserved
+atomically before dispatch. It is independent of card deletion and cache replacement.
+Both tables are part of SQLite backups, not v3 exports. Restoring an older backup or
+creating another board can reset the board-local allowance, not the provider's bill.
+
 ## Saved captures
 
 Save commits a `memory_captures` row before acknowledgement. The ID and SHA-256 digest of the parsed

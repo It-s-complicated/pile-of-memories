@@ -5,6 +5,7 @@ import type { DiscoveryResult } from "../../../scripts/embedding-worker";
 import { onBoardChange } from "./card-changes";
 import { embeddingBoardPath } from "./embeddings";
 import { recordDiscoveries } from "./relationships";
+import { startJudgments } from "./relationship-judgments";
 
 // Like the database, keep one worker and subscription across dev module reloads.
 const runtime = globalThis as { embeddingWorkerStarted?: boolean; discoveryMethod?: string };
@@ -29,8 +30,10 @@ export function startEmbeddingWorker(boardPath: string) {
   let dirty = false;
   let revision: string | undefined;
   let retryMinutes = 1;
+  let stopJudgments: (() => void) | undefined;
 
   function schedule() {
+    stopJudgments?.();
     dirty = true;
     if (!running && !timer) timer = setTimeout(run, 1000).unref();
   }
@@ -64,6 +67,7 @@ export function startEmbeddingWorker(boardPath: string) {
       revision = result.revision;
       runtime.discoveryMethod = result.method;
       finish(true);
+      stopJudgments = startJudgments(result.method);
     } catch {
       finish(false);
     }
@@ -98,6 +102,7 @@ export function startEmbeddingWorker(boardPath: string) {
   schedule();
   return async () => {
     unsubscribe();
+    stopJudgments?.();
     clearTimeout(timer);
     running = false;
     runtime.discoveryMethod = undefined;
