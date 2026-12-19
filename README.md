@@ -117,6 +117,45 @@ counts, draft selection/cancellation, and saved ideas. The database views
 Supplied idea titles are measured separately from newly generated titles. Question and card
 text are not stored in these analytics. See [Database schema](DATABASE_SCHEMA.md#exploration-analytics).
 
+## Offline related memories (optional)
+
+For a **local development board only**, close the dev server and run these commands from the
+worktree root. They don't read `.env`, contact a provider, download models, or change Explore,
+capture, layout or startup. The board is opened read-only. Use an existing `.data/NAME.sqlite`
+file, for example a [mock board](#mock-mode) with a few saved cards.
+
+Supply a trusted local copy of Jina AI's
+[jina-embeddings-v5-text-nano-text-matching](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-text-matching)
+with `tokenizer.json`, `onnx/model.onnx` and `onnx/model.onnx_data` from the same revision.
+This is a provisional candidate, not a quality recommendation. The weights aren't bundled;
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) requires attribution and limits
+use to noncommercial purposes. Contact Jina AI about commercial use. Keep model files outside
+version control. Only use models compatible with the adapter's input, output and pooling recipe.
+
+```sh
+# One-time local CPU tooling setup (Python 3.13; pip needs a package source or local wheels)
+python3 -m venv .data/embedding-runtime
+. .data/embedding-runtime/bin/activate
+python3 -m pip install onnxruntime==1.32.0 tokenizers==0.22.2
+
+# Offline from here. Use the same model directory for both commands.
+node scripts/embeddings.ts index .data/mock.sqlite /path/to/model
+node scripts/embeddings.ts related .data/mock.sqlite /path/to/model CARD_UUID 5
+```
+
+Replace `CARD_UUID` with the ID from a card link. `related` returns IDs, titles and cosine
+scores in descending order (default 10, ties by ID). It skips the seed and any missing, stale,
+archived or deleted cards. No Python process runs for lookups or unchanged inputs. Rerun `index`
+after edits, restores or model changes; a stale or missing seed can't be queried.
+
+`index` encodes `Document: ` followed by title, a blank line and Markdown, truncated to 8,192
+tokens, taking the last token's hidden state. It fingerprints the input, adapter, tokenizer,
+ONNX graph and weights. Keep them unchanged during each run. Both commands scan the board in
+memory and hash the model files; intended for small boards, not a request path. Keep output and
+`<board>.embeddings.sqlite` private. This disposable cache holds card IDs, fingerprints and
+vectors, not card text. A successful index drops inactive rows. To reset it, remove only that
+sidecar while the commands are stopped, then run `index` again.
+
 ## Tags and topics
 
 Choose **Tags & topics** in **Board tools** to create, edit, or delete labels. **Tags** are broad areas;
