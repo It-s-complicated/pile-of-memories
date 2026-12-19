@@ -101,8 +101,9 @@ it("judges each unordered pair once, retaining local alternatives and reusing on
     { card: c!, score: 0.8 },
   ]);
   expect(order()).toEqual(["b", "c"]);
-  expect(await run()).toBe("exhausted");
+  await run();
   expect(calls).toHaveBeenCalledTimes(3);
+  expect(order()).toEqual(["b", "c"]);
 });
 
 it("promotes at most three matches and preserves owner positions and other local alternatives", async () => {
@@ -123,16 +124,17 @@ it("promotes at most three matches and preserves owner positions and other local
   expect(order()).toEqual(["c", "d", "e", "f", "b", "g"]);
 });
 
-it("skips owner decisions in either direction and discards results superseded while awaiting the provider", async () => {
+it("honors decisions made during a request and reuses the result on undo", async () => {
   setRelationshipDecision("b", "a", "manual");
   const calls = vi.spyOn(globalThis, "fetch");
   const pending = run();
   setRelationshipDecision("c", "a", "rejected");
   await pending;
   expect(calls).toHaveBeenCalledTimes(1);
-  expect(board.db.select().from(judgments).all()).toEqual([]);
   expect(order()).toEqual(["b"]);
+  setRelationshipDecision("a", "c", null);
   await run();
+  expect(order()).toEqual(["b", "c"]);
   expect(calls).toHaveBeenCalledTimes(1);
 });
 

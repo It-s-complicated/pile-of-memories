@@ -73,7 +73,8 @@ async function classify(state: Pair["state"], signal: AbortSignal) {
   const answer = await decide({
     adapter: createTypesafeDecider(model, TYPESAFE_API_KEY!),
     debug: false,
-    abortSignal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    abortSignal: signal,
+    timeout: 15_000,
     state,
     questions: {
       useful: boolean({
@@ -136,7 +137,6 @@ export async function judgeRelationships(method: string, signal: AbortSignal) {
     if (!reserve(limit)) return "exhausted";
     const result = await classify(state, signal);
     if (signal.aborted) return;
-    if (decided(p)) continue;
     cached.set(key, fingerprint);
     const values = { recipe, fingerprint, ...result };
     db.insert(judgments)
