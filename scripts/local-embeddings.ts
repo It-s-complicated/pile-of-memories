@@ -56,7 +56,7 @@ export async function localEmbeddings(
   using cache = new DatabaseSync(cachePath, { readOnly: seedId !== undefined });
   if (seedId !== undefined) return relatedMemories(board, cache, key, seedId, limit);
   return indexMemories(board, cache, key, (texts) => {
-    const output = execFileSync("python3", ["-I", adapter, directory], {
+    const output = execFileSync("python3", ["-I", "-B", adapter, directory], {
       input: JSON.stringify(texts),
       encoding: "utf8",
       stdio: "pipe",
