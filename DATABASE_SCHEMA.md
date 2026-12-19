@@ -44,6 +44,34 @@ Each subscription registers before its first read; changes during a read or a sl
 Reconnects read complete snapshots ordered by creation time and ID. There is no cross-process bus:
 do not run multiple servers or edit the database externally while serving.
 
+## Relationships
+
+[Server-only operations](src/lib/server/relationships.ts) use the board database, not the
+embedding cache. They do not edit cards, trigger discovery or expose an endpoint.
+
+- `recordDiscoveries(seed, method, results)` atomically replaces one seed's outgoing list in
+  `relationship_discoveries`. Pass the original `Card` snapshots used for ranking, a stable
+  method/version key (including model and retrieval recipe), and ordered `{ card, score }`
+  results. Rank is one-based, not inferred from score. An empty list clears that seed.
+  Missing, archived, changed, duplicate or self targets abort the whole write.
+- `setRelationshipDecision(a, b, decision)` stores one `confirmed`, `rejected` or `manual`
+  choice per sorted UUID pair in `relationship_decisions`. Both cards must be active. A new
+  choice replaces the old one; `null` removes it, revealing any still-current discoveries.
+- `listRelationships(seedId, method)` returns `links` in rank order, then owner-only links by
+  ID. Each has the other card's `id`, nullable `decision` and nullable `{ rank, score }`
+  `evidence`. Owner links apply both ways; evidence never reverses. Rejected pairs are omitted
+  from links in both directions, including after recomputation, and listed separately as
+  `rejectedIds` for undo.
+
+Evidence is current only for the requested method and matching SHA-256 fingerprints of both
+cards' kind, title, exact Markdown, tags and topics. Moves don't matter. Archive hides a pair;
+restore reveals the choice and any matching evidence. Permanent deletion cascades through both
+tables. Neither a changed model nor discarded results erase decisions.
+
+The additive migration follows the normal verified pre-upgrade backup path above. The v3
+content export's links are URLs parsed from Markdown, **not** relationships. Only a full
+[SQLite backup](COOLIFY.md#backups-and-restore) retains both tables, including rejections.
+
 ## Saved captures
 
 Save commits a `memory_captures` row before acknowledgement. The ID and SHA-256 digest of the parsed
