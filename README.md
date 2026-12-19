@@ -128,6 +128,12 @@ eight cards and optionally add a question, then choose **Reflect**. You can also
 and add cards yourself. For larger piles, related suggestions consider a bounded shortlist of
 24 cards; the dialog reports when only part of the pile was considered.
 
+Manual and confirmed links get first consideration, but TypeSafe still judges their usefulness.
+Explore mixes current local semantic matches with text, question, label and recency matches.
+Without current evidence, it uses the same text, label and recency fallback. Rejected pairs are
+excluded in both directions before ranking, even when local discovery is off. You can still add
+either card yourself for reflection.
+
 Reflections separate observations from new possibilities and reference the selected source
 cards. Change the context or use a suggested question to reflect again. **Save as new card**
 opens capture with an editable title, type and Markdown, including source links. After Save, the
@@ -201,7 +207,7 @@ private sidecar. Use the same prefix for `dev:snapshot` or `node build` in a ful
 checkout. The Node adapter starts indexing at server startup without a browser.
 Vite dev initializes server hooks on the first request (a local `curl` is enough); no tab
 needs to stay open. The deployment image does not include the worker scripts, Python or
-weights. This does not change Explore or placement.
+weights. Local discovery can inform [Explore](#explore-existing-cards), but never changes placement.
 
 One worker backfills published active cards and batches board changes for one second. It
 reuses unchanged title and Markdown, prunes archived and deleted cards, and catches up on
@@ -233,17 +239,16 @@ This read-only command lists up to 24 candidate IDs and titles for one active se
 TypeSafe judgment. The optional question affects text matching only; like the output, it can be
 private (shell history and process arguments). The command never runs Python. It uses the same
 local model files and cache checks as `related`. Missing cache or no current seed vector gives
-the normal Explore shortlist. Edited cards can still qualify by their current text, labels or
+the text, label and recency shortlist. Edited cards can still qualify by their current text, labels or
 recency, never by an outdated vector.
 
 For the first 16 places, add the reciprocal ranks of positive text/label matches and the top 24
 semantic neighbors. Ties keep the text ranking. Fill up to eight more places by recent edits.
 This is a candidate heuristic, not a relevance score or an owner decision.
 
-Online Explore still uses text, labels and recency alone. To enable the same mix later, pass
-current neighbor UUIDs in descending similarity order as the fourth argument to
-`explorationCandidates` in `suggestRelatedCards`. Use a cheap reader validated against the
-same active cards and model, or omit the IDs. Never hash model files on a request.
+Unlike this offline command, [online Explore](#explore-existing-cards) also applies owner
+decisions and reads precomputed relationships. It never runs local inference or hashes model
+files during a request.
 
 ## Tags and topics
 

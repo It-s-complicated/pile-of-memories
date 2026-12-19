@@ -18,6 +18,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+const noRelationships = { links: [], rejectedIds: [] };
+
 function card(index: number, changes: Partial<Card> = {}): Card {
   return {
     id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
@@ -122,7 +124,9 @@ it("batches TypeSafe judgments, ranks useful perspectives, and omits unrelated/w
   vi.stubGlobal("fetch", fetchMock);
   const cards = [card(1), card(2), card(3), card(4), card(5), card(6, { archived: true })];
   const signal = new AbortController().signal;
-  expect(await suggestRelatedCards(cards[0]!, cards, "What could I try?", signal)).toEqual({
+  expect(
+    await suggestRelatedCards(cards[0]!, cards, "What could I try?", noRelationships, signal),
+  ).toEqual({
     suggestions: [
       { cardId: cards[2]!.id, relationship: "counterpoint" },
       { cardId: cards[1]!.id, relationship: "another_angle" },
@@ -143,7 +147,9 @@ it("needs no provider call for an otherwise empty pile", async () => {
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   const seed = card(1);
-  expect(await suggestRelatedCards(seed, [seed], "", new AbortController().signal)).toEqual({
+  expect(
+    await suggestRelatedCards(seed, [seed], "", noRelationships, new AbortController().signal),
+  ).toEqual({
     suggestions: [],
     scannedCount: 0,
     totalCount: 0,
@@ -172,7 +178,14 @@ it("retains reported usage when TypeSafe answer mapping fails", async () => {
   );
   const onUsage = vi.fn();
   await expect(
-    suggestRelatedCards(card(1), [card(1), card(2)], "", new AbortController().signal, onUsage),
+    suggestRelatedCards(
+      card(1),
+      [card(1), card(2)],
+      "",
+      noRelationships,
+      new AbortController().signal,
+      onUsage,
+    ),
   ).rejects.toThrow();
   expect(onUsage).toHaveBeenCalledOnce();
   expect(onUsage).toHaveBeenCalledWith(

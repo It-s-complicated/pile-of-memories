@@ -91,6 +91,7 @@ it("relates cards that share long words", async () => {
     seed,
     [seed, related, unrelated],
     "",
+    { links: [], rejectedIds: [] },
     AbortSignal.timeout(5_000),
   );
 
