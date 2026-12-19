@@ -35,14 +35,11 @@ const source: Card = {
 };
 
 const live = { ready: true, current: [source] };
+type Result = Awaited<ReturnType<typeof import("#lib/relationships.remote.js").getRelatedMemories>>;
 const related = {
   loading: false,
   error: false,
-  current: {
-    owned: [] as { id: string; decision: string }[],
-    suggestedIds: [] as string[],
-    rejectedIds: [] as string[],
-  },
+  current: undefined as Result | undefined,
 };
 
 async function read(cards: Card[], ready = true) {
@@ -117,6 +114,8 @@ it("offers manual linking without suggestions and explains loading and failure",
   expect(await read([source])).toContain("No related memories yet.");
   expect(await read([source])).toContain("Link a memory");
   related.loading = true;
+  expect(await read([source])).toContain("Link a memory");
+  related.current = undefined;
   expect(await read([source])).toContain("Loading related memories");
   related.loading = false;
   related.error = true;

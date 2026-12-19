@@ -74,20 +74,27 @@
   <div class="row">
     <h3 bind:this={heading} tabindex="-1">Related memories</h3>
     {#if active.has(seedId)}
-      <button type="button" class="secondary-button" disabled={saving || related.loading} onclick={() => { message = ""; refresh(); }}>Refresh</button>
+      <button type="button" class="secondary-button" disabled={saving} aria-disabled={related.loading} onclick={() => {
+        if (related.loading) return;
+        message = "";
+        refresh();
+      }}>Refresh</button>
     {/if}
   </div>
   {#if message}<p role="alert">{message}</p>{/if}
-  {#if cards.error || (cards.ready && !active.has(seedId))}
+  {#if cards.error}
+    <p role="status">Related memories are temporarily unavailable.</p>
+  {:else if cards.ready && !active.has(seedId)}
     <p role="status">Related memories unavailable. Check that this memory is still active.</p>
   {:else if saving}
     <p role="status">Saving…</p>
-  {:else if !cards.ready || related.loading}
+  {:else if !cards.ready || (!related.current && !related.error)}
     <p role="status">Loading related memories…</p>
-  {:else if related.error || !related.current}
+  {:else if !related.current}
     <p role="alert">Could not load related memories. Try refreshing.</p>
   {:else}
     {@const { owned, suggestedIds, rejectedIds } = related.current}
+    {#if related.error}<p role="alert">Could not refresh. These relationships may be out of date.</p>{/if}
     {#each owned as { id, decision } (id)}
       {@render row(id, decision)}
     {/each}
