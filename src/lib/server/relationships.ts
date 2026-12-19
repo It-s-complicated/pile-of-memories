@@ -1,16 +1,10 @@
-import { hash } from "node:crypto";
 import { and, count, eq, inArray, or } from "drizzle-orm";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import { z } from "zod";
 import type { Card } from "../card";
-import { readCards } from "./database";
 import { getDb } from "./db/client";
+import { readCards, relationshipFingerprint as fingerprint } from "./db/read-cards";
 import { cards, decisions, discoveries, relationshipDecisions } from "./db/schema";
-
-// Neither position nor the millisecond edit timestamp identifies retrieval input.
-function fingerprint({ kind, title, body, tags, topics }: Card) {
-  return hash("sha256", JSON.stringify([kind, title, body, tags, topics]));
-}
 
 function activeSources(db: NodeSQLiteDatabase, ids: string[]) {
   return new Map(

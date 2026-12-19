@@ -1,8 +1,14 @@
+import { hash } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import type { Card } from "../../card";
 import { parseMarkdown } from "../../markdown.ts";
 import { assignments, cards, labels } from "./schema.ts";
+
+// Neither position nor the millisecond edit timestamp identifies retrieval input.
+export function relationshipFingerprint({ kind, title, body, tags, topics }: Card) {
+  return hash("sha256", JSON.stringify([kind, title, body, tags, topics]));
+}
 
 export function readCards(db: NodeSQLiteDatabase, ids?: string[]): Card[] {
   const rows = db

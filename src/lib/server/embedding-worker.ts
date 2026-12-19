@@ -1,10 +1,17 @@
 import { relative, resolve, sep } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
+import type { DiscoveryResult } from "../../../scripts/embedding-worker";
 import { onBoardChange } from "./card-changes";
 import { embeddingBoardPath } from "./embeddings";
+import { recordDiscoveries } from "./relationships";
 
 // Like the database, keep one worker and subscription across dev module reloads.
-const runtime = globalThis as { embeddingWorkerStarted?: boolean };
+const runtime = globalThis as { embeddingWorkerStarted?: boolean; discoveryMethod?: string };
+
+export function currentDiscoveryMethod() {
+  return runtime.discoveryMethod;
+}
 
 export function startEmbeddingWorker(boardPath: string) {
   const directory = process.env.LOCAL_EMBEDDING_MODEL?.trim();
@@ -20,6 +27,7 @@ export function startEmbeddingWorker(boardPath: string) {
   let timer: NodeJS.Timeout | undefined;
   let running = false;
   let dirty = false;
+  let revision: string | undefined;
   let retryMinutes = 1;
 
   function schedule() {
@@ -39,16 +47,39 @@ export function startEmbeddingWorker(boardPath: string) {
     }
   }
 
+  async function publish(result: DiscoveryResult | false) {
+    if (result === false) return finish(false);
+    // Board writes notify synchronously. Coalesce changes during inference or
+    // publication into the next pass instead of committing stale rankings.
+    if (dirty) return finish(true);
+    if (!result) return finish(false);
+    try {
+      revision = undefined;
+      for (const { seed, results } of result.rankings) {
+        recordDiscoveries(seed, result.method, results);
+        await setImmediate();
+        if (!running) return;
+        if (dirty) return finish(true);
+      }
+      revision = result.revision;
+      runtime.discoveryMethod = result.method;
+      finish(true);
+    } catch {
+      finish(false);
+    }
+  }
+
   function run() {
     timer = undefined;
     dirty = false;
     running = true;
+    runtime.discoveryMethod = undefined;
     try {
       if (!worker) {
         worker = new Worker(resolve("scripts/embedding-worker.ts"), {
           workerData: { boardPath, directory },
         });
-        worker.on("message", finish);
+        worker.on("message", publish);
         // A crash also emits exit. Retry there without logging the exception.
         worker.on("error", () => {});
         worker.once("exit", () => {
@@ -57,7 +88,7 @@ export function startEmbeddingWorker(boardPath: string) {
         });
         worker.unref();
       }
-      worker.postMessage(null);
+      worker.postMessage(revision);
     } catch {
       finish(false);
     }
@@ -69,7 +100,8 @@ export function startEmbeddingWorker(boardPath: string) {
     unsubscribe();
     clearTimeout(timer);
     running = false;
-    worker?.off("message", finish);
+    runtime.discoveryMethod = undefined;
+    worker?.off("message", publish);
     await worker?.terminate();
     runtime.embeddingWorkerStarted = false;
   };
