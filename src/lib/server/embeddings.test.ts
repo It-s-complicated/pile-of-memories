@@ -84,6 +84,28 @@ it("excludes archived and deleted cards immediately, including as seeds, and pru
   expect(relatedMemories(board, cache, "v1", "a")).toEqual([]);
 });
 
+it("keeps unaffected work but drops edits and removals that race inference", () => {
+  const board = fixture();
+  using cache = new DatabaseSync(":memory:");
+  indexMemories(board, cache, "v1", (texts) => {
+    board.exec(`UPDATE cards SET body='Changed' WHERE id='b';
+      DELETE FROM cards WHERE id='c';
+      UPDATE cards SET archived=0 WHERE id='d'`);
+    return texts.map(() => [1]);
+  });
+  // Reverting the edit must not bring a discarded result back to life.
+  board.exec("UPDATE cards SET body='Apple pie' WHERE id='b'");
+  expect(relatedMemories(board, cache, "v1", "a")).toEqual([]);
+  board.exec("UPDATE cards SET body='Changed' WHERE id='b'");
+  indexMemories(board, cache, "v1", (texts) => {
+    expect(texts).toEqual(["Bake\n\nChanged", "Old\n\nArchived"]);
+    board.exec("UPDATE cards SET archived=1 WHERE id='a'");
+    return texts.map(() => [1]);
+  });
+  board.exec("UPDATE cards SET archived=0 WHERE id='a'");
+  expect(relatedMemories(board, cache, "v1", "b")).toEqual([{ id: "d", title: "Old", score: 1 }]);
+});
+
 it("rejects malformed or incompatible output without replacing the usable index", () => {
   const board = fixture();
   using cache = new DatabaseSync(":memory:");
