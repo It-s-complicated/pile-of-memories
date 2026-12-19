@@ -12,6 +12,11 @@ const { page } = vi.hoisted(() => ({
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 vi.mock("$app/state", () => ({ page }));
+vi.mock("#lib/cards.remote.js", () => ({ getLiveCards: () => live }));
+vi.mock("#lib/relationships.remote.js", () => ({
+  getRelatedMemories: () => related,
+  saveRelationship: { pending: 0 },
+}));
 
 import LinkedMemoryReader from "./LinkedMemoryReader.svelte";
 
@@ -29,6 +34,17 @@ const source: Card = {
   updatedAt: "2026-10-26T10:00:00.000Z",
 };
 
+const live = { ready: true, current: [source] };
+const related = {
+  loading: false,
+  error: false,
+  current: {
+    owned: [] as { id: string; decision: string }[],
+    suggestedIds: [] as string[],
+    rejectedIds: [] as string[],
+  },
+};
+
 async function read(cards: Card[], ready = true) {
   return (
     await render(LinkedMemoryReader, {
@@ -40,11 +56,16 @@ async function read(cards: Card[], ready = true) {
 beforeEach(() => {
   page.url = new URL(`https://memories.test/?memory=${source.id}`);
   page.shallow = null;
+  live.current = [source];
+  related.current = { owned: [], suggestedIds: [], rejectedIds: [] };
+  related.loading = false;
+  related.error = false;
 });
 
 it("renders an archived citation with its Markdown and without an exploration action", async () => {
   const html = await read([{ ...source, archived: true }]);
   expect(html).toContain("Archived memory");
+  expect(html).not.toContain("Related memories");
   expect(html).toContain("Original source");
   expect(html).toContain("<strong>source detail</strong>");
   expect(html).not.toContain("Explore from here");
@@ -57,6 +78,49 @@ it("can explore an active source from the visible shallow URL", async () => {
   expect(html).toContain("Original source");
   expect(html).toContain("Explore from here");
   expect(html).not.toContain("Archived memory");
+});
+
+it("distinguishes owner links, suggestions and collapsed rejections", async () => {
+  related.current = {
+    owned: [
+      { id: "linked", decision: "manual" },
+      { id: "confirmed", decision: "confirmed" },
+    ],
+    suggestedIds: ["suggestion"],
+    rejectedIds: ["hidden"],
+  };
+  live.current.push(
+    { ...source, id: "linked", title: "Local note" },
+    { ...source, id: "confirmed", title: "Approved note" },
+    { ...source, id: "suggestion", title: "Candidate" },
+    { ...source, id: "hidden", title: "Excluded" },
+  );
+  const html = await read(live.current);
+  expect(html).toMatch(/Local note<.*?Linked</s);
+  expect(html).toMatch(/Approved note<.*?Confirmed</s);
+  expect(html).toContain("Confirm Candidate");
+  expect(html).toContain("Reject Candidate");
+  expect(html).toContain("Rejected (1)");
+  expect(html).toContain("Undo rejection for Excluded");
+  expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+  expect(html).not.toContain("Confirm Excluded");
+});
+
+it("withholds actions for a cached source missing from the live board", async () => {
+  live.current = [];
+  const html = await read([source]);
+  expect(html).toContain("Related memories unavailable");
+  expect(html).not.toContain("Link a memory");
+});
+
+it("offers manual linking without suggestions and explains loading and failure", async () => {
+  expect(await read([source])).toContain("No related memories yet.");
+  expect(await read([source])).toContain("Link a memory");
+  related.loading = true;
+  expect(await read([source])).toContain("Loading related memories");
+  related.loading = false;
+  related.error = true;
+  expect(await read([source])).toContain("Could not load related memories");
 });
 
 it("explains a deleted source after loading instead of leaving the link inert", async () => {
