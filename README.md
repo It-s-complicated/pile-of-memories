@@ -186,6 +186,9 @@ memory and hash the model files; intended for small boards, not a request path. 
 vectors, not card text. A successful index drops inactive rows. To reset it, remove only that
 sidecar while the commands are stopped, then run `index` again.
 
+To compare already-computed rankings using blind owner judgments, see
+[Offline evaluation](OFFLINE_EVALUATION.md).
+
 ## Tags and topics
 
 Choose **Tags & topics** in **Board tools** to create, edit, or delete labels. **Tags** are broad areas;
