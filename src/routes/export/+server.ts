@@ -5,20 +5,20 @@ import { requirePrivateBoard } from "#lib/server/private-board.js";
 export async function GET(): Promise<Response> {
   requirePrivateBoard();
 
-  let memories;
-  let vocabulary;
-  let pendingMemories;
+  let snapshot;
   try {
-    ({ memories, vocabulary, pendingMemories } = await getBoardSnapshot());
+    snapshot = await getBoardSnapshot();
   } catch {
     error(503, "Could not export memories. Please try again.");
   }
 
+  const { memories, vocabulary, pendingMemories, relationshipDecisions } = snapshot;
   const exportedAt = new Date().toISOString();
   return new Response(
     JSON.stringify(
       {
-        version: 3,
+        version: 4,
+        relationshipDecisions,
         pendingMemories,
         exportedAt,
         memories,

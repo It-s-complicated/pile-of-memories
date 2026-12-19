@@ -1,16 +1,27 @@
 import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import * as z from "zod";
-import { captureInputSchema, cardSchema, validDatabaseText } from "../src/lib/card.ts";
+import {
+  captureInputSchema,
+  cardIdSchema,
+  cardSchema,
+  validDatabaseText,
+} from "../src/lib/card.ts";
 import { labelDefinitionSchema, labelSchema, MAX_LABELS } from "../src/lib/labels.ts";
 import { parseMarkdown } from "../src/lib/markdown.ts";
 import { labelKey } from "../src/lib/server/db/label-key.ts";
 import { openDatabase, verifyDatabase } from "../src/lib/server/db/migrate.ts";
-import { assignments, cards, labels } from "../src/lib/server/db/schema.ts";
+import {
+  assignments,
+  cards,
+  decisions,
+  labels,
+  relationshipDecisions,
+} from "../src/lib/server/db/schema.ts";
 
 const timestamp = z.iso.datetime({ precision: 3 });
 const pending = captureInputSchema.shape;
-const exportSchema = z.strictObject({
+const v3 = z.strictObject({
   version: z.literal(3),
   exportedAt: timestamp,
   labels: z.array(labelDefinitionSchema),
@@ -28,6 +39,20 @@ const exportSchema = z.strictObject({
     }),
   ),
 });
+
+const exportSchema = z.discriminatedUnion("version", [
+  v3,
+  v3.extend({
+    version: z.literal(4),
+    relationshipDecisions: z.array(
+      z.strictObject({
+        firstId: cardIdSchema,
+        secondId: cardIdSchema,
+        decision: z.enum(relationshipDecisions),
+      }),
+    ),
+  }),
+]);
 
 function readExport(file: string) {
   const raw: unknown = JSON.parse(
@@ -56,6 +81,21 @@ function readExport(file: string) {
   )
     throw new Error("Inconsistent IDs or vocabulary");
 
+  const choices = data.version === 4 ? data.relationshipDecisions : [];
+  const published = new Set(data.memories.map(({ id }) => id));
+  const pairs = new Set<string>();
+  for (const { firstId, secondId } of choices) {
+    const pair = `${firstId}:${secondId}`;
+    if (
+      firstId >= secondId ||
+      !published.has(firstId) ||
+      !published.has(secondId) ||
+      pairs.has(pair)
+    )
+      throw new Error("Invalid relationship pair");
+    pairs.add(pair);
+  }
+
   const rows = data.memories.map(
     ({ tags, topics, links, position, createdAt, updatedAt, ...card }) => {
       if (
@@ -82,11 +122,11 @@ function readExport(file: string) {
       };
     },
   );
-  return { rows, vocabulary: data.labels, skipped: data.pendingMemories.length };
+  return { rows, choices, vocabulary: data.labels, skipped: data.pendingMemories.length };
 }
 
 const folder = ".data/snapshot";
-function seed({ rows, vocabulary, skipped }: ReturnType<typeof readExport>) {
+function seed({ rows, choices, vocabulary, skipped }: ReturnType<typeof readExport>) {
   mkdirSync(".data", { recursive: true, mode: 0o700 });
   if (!lstatSync(".data").isDirectory()) throw new Error("Unsafe data directory");
   // Reserve the entire directory, including SQLite sidecars, before creating anything in it.
@@ -106,6 +146,8 @@ function seed({ rows, vocabulary, skipped }: ReturnType<typeof readExport>) {
           tx.insert(cards).values(card).run();
           if (linksToLabels.length) tx.insert(assignments).values(linksToLabels).run();
         }
+        // Restore archived pairs too; the interactive decision command requires active cards.
+        for (const choice of choices) tx.insert(decisions).values(choice).run();
       });
       verifyDatabase(db.$client);
       if (db.$client.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy !== 0)
@@ -141,7 +183,7 @@ if (import.meta.main) {
     );
     process.exitCode = 1;
   } else {
-    let message = "Cannot read a valid v3 board export.";
+    let message = "Cannot read a valid v3 or v4 board export.";
     try {
       const data = readExport(args[0]);
       message = `Cannot seed ${folder}. Use a fresh directory; existing snapshots are never replaced.`;

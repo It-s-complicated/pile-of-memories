@@ -2,7 +2,14 @@ import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { getBoardSnapshot, insertCard, removeCard, updateCard } from "./database";
+import {
+  getBoardSnapshot,
+  insertCard,
+  listCards,
+  listLabels,
+  removeCard,
+  updateCard,
+} from "./database";
 import { openDatabase } from "./db/migrate";
 import { listRelationships, recordDiscoveries, setRelationshipDecision } from "./relationships";
 
@@ -155,15 +162,17 @@ it("upgrades an existing board, leaving a restorable pre-relationship backup", a
   board = openDatabase(oldPath, true, previous);
   const a = await save("A");
   const b = await save("B");
-  const before = await getBoardSnapshot();
+  // The old schema and its backup predate the decisions included in today's export.
+  const content = () => Promise.all([listCards(), listLabels()]);
+  const before = await content();
   board.close();
   board = openDatabase(oldPath);
-  expect(await getBoardSnapshot()).toEqual(before);
+  expect(await content()).toEqual(before);
   setRelationshipDecision(a.id, b.id, "manual");
   board.close();
   expect(() => openDatabase(oldPath, false, previous)).toThrow("divergent");
   const backups = join(folder, "backups");
   expect(readdirSync(backups)).toHaveLength(1);
   board = openDatabase(join(backups, readdirSync(backups)[0]), false, previous);
-  expect(await getBoardSnapshot()).toEqual(before);
+  expect(await content()).toEqual(before);
 });
