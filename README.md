@@ -150,7 +150,9 @@ text are not stored in these analytics. See [Database schema](DATABASE_SCHEMA.md
 For a **local development board only**, close the dev server and run these commands from the
 worktree root. They don't read `.env`, contact a provider, download models, or change Explore,
 capture, layout or startup. The board is opened read-only. Use an existing `.data/NAME.sqlite`
-file, for example a [mock board](#mock-mode) with a few saved cards.
+file, for example a [mock board](#mock-mode) with a few saved cards. To use a
+[local development snapshot](#local-development-snapshot), replace `.data/mock.sqlite` in both
+commands below with `.data/snapshot/board.sqlite`. Its embedding cache stays in the snapshot directory.
 
 Supply a trusted local copy of Jina AI's
 [jina-embeddings-v5-text-nano-text-matching](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-text-matching)

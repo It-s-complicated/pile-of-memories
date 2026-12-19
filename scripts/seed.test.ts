@@ -101,6 +101,30 @@ it("round-trips the published v3 board through SQLite and the export endpoint, n
   }
 });
 
+it("allows offline indexing of the seeded snapshot but not arbitrary nested boards", () => {
+  // An empty board needs no inference runtime or model weights.
+  writeFileSync(
+    join(cwd, "export.json"),
+    JSON.stringify({ ...fixture, memories: [], pendingMemories: [] }),
+  );
+  expect(run().status).toBe(0);
+  mkdirSync(join(cwd, "onnx"));
+  for (const file of ["tokenizer.json", "onnx/model.onnx", "onnx/model.onnx_data"])
+    writeFileSync(join(cwd, file), "");
+  const index = (file: string) =>
+    spawnSync(process.execPath, [resolve("scripts/embeddings.ts"), "index", file, "."], {
+      cwd,
+      encoding: "utf8",
+    });
+  const result = index(path);
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ indexed: 0, reused: 0 });
+  const other = ".data/snapshot/other.sqlite";
+  writeFileSync(join(cwd, other), readFileSync(join(cwd, path)));
+  expect(index(other).status).toBe(1);
+  expect(existsSync(join(cwd, `${other}.embeddings.sqlite`))).toBe(false);
+});
+
 it("leaves normal, mock and existing snapshot files alone, even for an empty replacement", () => {
   mkdirSync(join(cwd, ".data"));
   const files = [".data/memories.sqlite", ".data/mock.sqlite"];

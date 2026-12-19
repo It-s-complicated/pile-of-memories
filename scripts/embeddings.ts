@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { indexMemories, relatedMemories } from "../src/lib/server/embeddings.ts";
 
-const path = z.string().regex(/^\.data\/[\w.-]+\.sqlite$/);
+const path = z
+  .string()
+  .regex(/^\.data\/[\w.-]+\.sqlite$/)
+  .or(z.literal(".data/snapshot/board.sqlite"));
 const folder = z.string().min(1);
 const args = z.union([
   z.tuple([z.literal("index"), path, folder]),
@@ -42,7 +45,7 @@ async function main() {
   const parsed = args.safeParse(process.argv.slice(2));
   if (!parsed.success)
     throw new Error(
-      "Usage: node scripts/embeddings.ts (index .data/NAME.sqlite MODEL_DIR | related .data/NAME.sqlite MODEL_DIR CARD_UUID [LIMIT])",
+      "Usage: node scripts/embeddings.ts (index BOARD MODEL_DIR | related BOARD MODEL_DIR CARD_UUID [LIMIT])\nBOARD: .data/NAME.sqlite or .data/snapshot/board.sqlite",
     );
   const [command, boardPath, directory, id, limit] = parsed.data;
   const cachePath = `${boardPath}.embeddings.sqlite`;
