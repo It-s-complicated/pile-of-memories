@@ -5,6 +5,7 @@ import { openaiCompatible } from "@tanstack/ai-openai/compatible";
 import * as z from "zod";
 import type { Card } from "../card";
 import { explorationSuggestionSchema, reflectionSchema, type Reflection } from "../exploration";
+import type { listCurrentRelationships } from "./current-relationships";
 import { explorationCandidates } from "./exploration-candidates";
 import { LABEL_MODEL } from "./label-selection";
 
@@ -18,10 +19,18 @@ export async function suggestRelatedCards(
   seed: Card,
   cards: Card[],
   question: string,
+  { links, rejectedIds }: ReturnType<typeof listCurrentRelationships>,
   signal: AbortSignal,
   onUsage?: (usage: TokenUsage) => void,
 ) {
-  const candidates = explorationCandidates(seed, cards, question);
+  const rejected = new Set(rejectedIds);
+  const candidates = explorationCandidates(
+    seed,
+    cards.filter((card) => !rejected.has(card.id)),
+    question,
+    links.filter((link) => link.evidence).map((link) => link.id),
+    links.filter((link) => link.decision).map((link) => link.id),
+  );
   const totalCount = cards.filter((card) => !card.archived && card.id !== seed.id).length;
   if (!candidates.length) {
     onUsage?.({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });

@@ -6,6 +6,8 @@ const { getRequestEvent, listCards, suggestRelatedCards, generateReflection } = 
   suggestRelatedCards: vi.fn(),
   generateReflection: vi.fn(),
 }));
+const listCurrentRelationships = vi.hoisted(() => vi.fn());
+vi.mock("#lib/server/current-relationships.js", () => ({ listCurrentRelationships }));
 const analytics = vi.hoisted(() => ({
   recordExplorationRunStarted: vi.fn(),
   recordExplorationRunCompleted: vi.fn(),
@@ -37,6 +39,7 @@ beforeEach(() => {
     { id, title: "Server title", body: "Server content", archived: false },
     { id: archivedId, archived: true },
   ]);
+  listCurrentRelationships.mockReturnValue({ links: [], rejectedIds: [] });
   suggestRelatedCards.mockResolvedValue({ suggestions: [], scannedCount: 0, totalCount: 0 });
   generateReflection.mockResolvedValue({ observations: [], ideas: [], questions: [] });
   analytics.recordExplorationRunStarted.mockResolvedValue(undefined);
@@ -52,6 +55,7 @@ it("requires authentication before reading cards or calling providers", async ()
     status: 401,
   });
   expect(listCards).not.toHaveBeenCalled();
+  expect(listCurrentRelationships).not.toHaveBeenCalled();
   expect(suggestRelatedCards).not.toHaveBeenCalled();
   expect(generateReflection).not.toHaveBeenCalled();
 });
@@ -62,6 +66,7 @@ it("resolves content on the server and excludes archived cards", async () => {
     expect.objectContaining({ id, body: "Server content" }),
     [expect.objectContaining({ id })],
     "Connections?",
+    { links: [], rejectedIds: [] },
     expect.any(AbortSignal),
     expect.any(Function),
   );
@@ -81,12 +86,26 @@ it("resolves content on the server and excludes archived cards", async () => {
   expect(generateReflection).toHaveBeenCalledTimes(1);
 });
 
+it("stops automatic ranking if owner decisions cannot be read", async () => {
+  listCurrentRelationships.mockImplementationOnce(() => {
+    throw new Error("Private database error");
+  });
+  await expect(suggestExploration({ seedId: id })).rejects.toMatchObject({
+    status: 503,
+    body: { message: "Could not load relationships. Try again." },
+  });
+  expect(suggestRelatedCards).not.toHaveBeenCalled();
+  expect(analytics.recordExplorationRunStarted).not.toHaveBeenCalled();
+});
+
 it("records operation metrics and usage without retaining card text or questions", async () => {
   const sessionId = "00000000-0000-4000-8000-000000000003";
-  suggestRelatedCards.mockImplementationOnce(async (_seed, _cards, _question, _signal, onUsage) => {
-    onUsage({ promptTokens: 40, completionTokens: 5, totalTokens: 45 });
-    return { suggestions: [], scannedCount: 12, totalCount: 20 };
-  });
+  suggestRelatedCards.mockImplementationOnce(
+    async (_seed, _cards, _question, _links, _signal, onUsage) => {
+      onUsage({ promptTokens: 40, completionTokens: 5, totalTokens: 45 });
+      return { suggestions: [], scannedCount: 12, totalCount: 20 };
+    },
+  );
   await suggestExploration({ seedId: id, question: "A private question", sessionId });
   expect(analytics.recordExplorationRunStarted).toHaveBeenCalledWith(
     expect.objectContaining({ sessionId, operation: "related", questionCharacterCount: 18 }),

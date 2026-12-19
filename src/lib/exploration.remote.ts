@@ -11,6 +11,7 @@ import {
   recordExplorationRunStarted,
   recordExplorationRunCompleted,
 } from "#lib/server/database.js";
+import { listCurrentRelationships } from "#lib/server/current-relationships.js";
 import { requirePrivateBoard } from "#lib/server/private-board.js";
 import {
   generateReflection,
@@ -90,6 +91,12 @@ export const suggestExploration = command(
     const cards = await activeCards();
     const seed = cards.find((card) => card.id === seedId);
     if (!seed) error(404, "This card is no longer on the board.");
+    let relationships;
+    try {
+      relationships = listCurrentRelationships(seedId);
+    } catch {
+      error(503, "Could not load relationships. Try again.");
+    }
     return explorationSuggestionsSchema.parse(
       await runExploration(
         {
@@ -102,7 +109,7 @@ export const suggestExploration = command(
           questionCharacterCount: question.length,
         },
         (controller, onUsage) =>
-          suggestRelatedCards(seed, cards, question, controller.signal, onUsage),
+          suggestRelatedCards(seed, cards, question, relationships, controller.signal, onUsage),
         (result) => ({
           candidateCount: result.scannedCount,
           suggestionCount: result.suggestions.length,
