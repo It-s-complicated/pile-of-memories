@@ -9,8 +9,10 @@ ARG PNPM_VERSION
 RUN npm install --global pnpm@${PNPM_VERSION}
 WORKDIR /app
 
-COPY . .
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
+
+COPY . .
 # SvelteKit's route analysis evaluates server modules. Supply synthetic values for this
 # command only; real configuration is validated again when the runtime starts.
 RUN ANALYTICS_FINGERPRINT_KEY=build-only-analytics-key-not-a-secret \
