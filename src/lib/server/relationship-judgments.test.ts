@@ -71,6 +71,38 @@ it("needs explicit opt-in, a valid allowance and a key; disabling it restores lo
   expect(order()).toEqual(["b", "c"]);
 });
 
+it("judges beyond a daily cap only with explicit unlimited access and counts attempts across modes", async () => {
+  const calls = vi.spyOn(globalThis, "fetch");
+  const [a, b, c, d] = readCards(board.db);
+  recordDiscoveries(d!, "test", [
+    { card: a!, score: 0.9 },
+    { card: b!, score: 0.8 },
+  ]);
+  vi.stubEnv("TYPESAFE_BACKGROUND_JUDGMENT", "unlimited");
+  // A conflicting cap or missing key must not authorize uncapped processing.
+  await run();
+  vi.stubEnv("TYPESAFE_JUDGMENT_DAILY_CENTS", undefined);
+  config.TYPESAFE_API_KEY = "";
+  await run();
+  expect(calls).not.toHaveBeenCalled();
+
+  config.TYPESAFE_API_KEY = "mock";
+  await run();
+  await run();
+  expect(calls).toHaveBeenCalledTimes(4);
+  expect(order()).toEqual(["c", "b"]);
+
+  recordDiscoveries(b!, "test", [{ card: c!, score: 1 }]);
+  vi.stubEnv("TYPESAFE_BACKGROUND_JUDGMENT", "true");
+  vi.stubEnv("TYPESAFE_JUDGMENT_DAILY_CENTS", "1");
+  await run();
+  expect(calls).toHaveBeenCalledTimes(4);
+  vi.stubEnv("TYPESAFE_BACKGROUND_JUDGMENT", "unlimited");
+  vi.stubEnv("TYPESAFE_JUDGMENT_DAILY_CENTS", undefined);
+  await run();
+  expect(calls).toHaveBeenCalledTimes(5);
+});
+
 it("judges each unordered pair once, retaining local alternatives and reusing only matching text and recipe", async () => {
   const calls = vi.spyOn(globalThis, "fetch");
   await run();
