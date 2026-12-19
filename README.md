@@ -256,7 +256,13 @@ and owner decisions stay separate. No generative calls. Unset the flag and resta
 local-only ordering. Cached judgments remain in SQLite and are reused only for the same
 sent text, model, recipe and mock/live mode.
 
-The daily limit must be **1–99 whole US cents**; missing/invalid settings disable judgment.
+For **no daily spending cap**, set `TYPESAFE_BACKGROUND_JUDGMENT=unlimited` and leave
+`TYPESAFE_JUDGMENT_DAILY_CENTS` unset (not even an empty value). This can process the entire
+eligible backlog and incur charges. It still counts attempts, reuses cached judgments and
+respects owner decisions. Switching to a cap counts attempts already made that UTC day.
+
+For `TYPESAFE_BACKGROUND_JUDGMENT=true`, the daily limit must be **1–99 whole US cents**.
+Missing, invalid or conflicting settings disable judgment rather than enabling unlimited use.
 This is a per-board request cap, not an account billing control. It allows **three attempts
 per cent per UTC day**, conservatively assuming the full 65,536 input tokens per call at
 [Jev 1.14's published $0.042 per million input tokens](https://docs.typesafe.ai/go/models)

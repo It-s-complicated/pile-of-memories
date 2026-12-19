@@ -24,8 +24,12 @@ import type { listRelationships } from "./relationships";
 const model = "jev-1.14.0";
 const recipe = `${model}:pair-v1:${import.meta.env.MODE === "mock" ? "mock" : "live"}`;
 
-function allowance() {
-  if (process.env.TYPESAFE_BACKGROUND_JUDGMENT !== "true" || !TYPESAFE_API_KEY) return 0;
+function allowance(): number | "unlimited" {
+  if (!TYPESAFE_API_KEY) return 0;
+  const mode = process.env.TYPESAFE_BACKGROUND_JUDGMENT;
+  if (mode === "unlimited")
+    return process.env.TYPESAFE_JUDGMENT_DAILY_CENTS === undefined ? "unlimited" : 0;
+  if (mode !== "true") return 0;
   const cents = z
     .string()
     .regex(/^[1-9]\d?$/)
@@ -34,7 +38,7 @@ function allowance() {
   return cents.success ? Number(cents.data) * 3 : 0;
 }
 
-function reserve(limit: number) {
+function reserve(limit: number | "unlimited") {
   const day = new Date().toISOString().slice(0, 10);
   return (
     getDb()
@@ -43,7 +47,7 @@ function reserve(limit: number) {
       .onConflictDoUpdate({
         target: judgmentUsage.day,
         set: { attempts: sql`${judgmentUsage.attempts} + 1` },
-        setWhere: sql`${judgmentUsage.attempts} < ${limit}`,
+        setWhere: limit === "unlimited" ? undefined : sql`${judgmentUsage.attempts} < ${limit}`,
       })
       .run().changes > 0
   );
