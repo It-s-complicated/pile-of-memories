@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { Card } from "#lib/card.js";
+  import { sortAndFilterCards, type Card } from "#lib/card.js";
+  import MemoryExcerpt from "./MemoryExcerpt.svelte";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
   import { parseMarkdown } from "#lib/markdown.js";
@@ -41,20 +42,32 @@
   let requesting = $state(false);
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
+  let matchingIds = $derived(
+    new Set(
+      term
+        ? sortAndFilterCards(cards, { sort: "title-asc", kinds: [], tags: [] }, term).map(
+            (card) => card.id,
+          )
+        : [],
+    ),
+  );
   let results = $derived(
-    themes.filter((theme) =>
-      [theme.title, theme.body, theme.pending?.title, theme.pending?.body].some((text) =>
-        text?.toLowerCase().includes(term),
-      ),
+    themes.filter(
+      (theme) =>
+        [theme.title, theme.body, theme.pending?.title, theme.pending?.body].some((text) =>
+          text?.toLowerCase().includes(term),
+        ) ||
+        theme.cardIds.some((id) => matchingIds.has(id)) ||
+        theme.pending?.cardIds.some((id) => matchingIds.has(id)),
     ),
   );
   let search = $state("");
   let linkedOnly = $state(false);
   let matches = $derived(
-    cards.filter(
-      (c) =>
-        (!linkedOnly || draft?.cardIds.includes(c.id)) &&
-        c.title.toLowerCase().includes(search.trim().toLowerCase()),
+    sortAndFilterCards(
+      linkedOnly ? cards.filter((card) => draft?.cardIds.includes(card.id)) : cards,
+      { sort: "title-asc", kinds: [], tags: [] },
+      search,
     ),
   );
   let message = $state("");
@@ -128,7 +141,7 @@
       requesting = false;
       if (count) query = "";
       message = count
-        ? `${count} ${count === 1 ? "proposal" : "proposals"} ready for review.`
+        ? `${count} new ${count === 1 ? "proposal" : "proposals"} received.`
         : "No new changes to suggest.";
     } catch (e) {
       failure = getErrorMessage(e);
@@ -139,7 +152,12 @@
 {#snippet members(ids: string[], label: string)}
   <h4 class="label">{label} · {ids.length}</h4>
   {#each ids as id (id)}
-    <a href={`?memory=${id}`}>{byId.get(id)?.title ?? "Memory unavailable"}</a>
+    {const card = $derived(byId.get(id))}
+    {#if card}
+      <MemoryExcerpt {card} />
+    {:else}
+      <a href={`?memory=${id}`}>Memory unavailable</a>
+    {/if}
   {/each}
 {/snippet}
 
@@ -161,7 +179,7 @@
     {:else}
       <label class="memory-field">
         <span>Find themes</span>
-        <input type="search" bind:value={query} placeholder="Title or synthesis" />
+        <input type="search" bind:value={query} placeholder="Title, synthesis or memory text" />
       </label>
       {#each ["Review", "Active", "Hidden"] as status (status)}
         {const group = $derived(
@@ -300,13 +318,13 @@
   <fieldset disabled={busy}>
     <legend>Linked memories · {version.cardIds.length}</legend>
     <p class="hint">
-      Select memories to link them. Cite also inserts a Markdown link at the end of the synthesis.
+      Expand a memory to read it. Check it to link it, or cite it to add a Markdown link as well.
     </p>
     <label class="memory-field">
       <input
         type="search"
         aria-label="Find memories"
-        placeholder="Find by title"
+        placeholder="Title, text, tag or topic"
         bind:value={search}
       />
     </label>
@@ -320,14 +338,15 @@
           <label class="choice">
             <input
               type="checkbox"
+              aria-label={`Link ${card.title}`}
               checked={version.cardIds.includes(card.id)}
               onchange={() => {
                 version.cardIds = toggled(version.cardIds, card.id);
                 message = "";
               }}
             />
-            {card.title}
           </label>
+          <MemoryExcerpt {card} />
           <button
             type="button"
             class="secondary-button"
@@ -508,10 +527,12 @@
   .row {
     border-top: 1px solid var(--hairline);
     padding-block: 0.35rem;
+    align-items: flex-start;
   }
 
   .row label {
-    flex: 1;
+    min-width: var(--control-size);
+    justify-content: center;
   }
 
   fieldset .memory-field {

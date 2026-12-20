@@ -363,6 +363,13 @@ filled-primary / outlined-topic color roles as card labels. Entrance: 160ms
 fade-rise (cubic-bezier(0.16, 1, 0.3, 1)); disabled under
 prefers-reduced-motion.
 
+### Management dialogs
+
+Both managers let the owner expand a memory in place while reviewing a change. The
+disclosure shows its kind or archival status and renders the Markdown on demand. A typed count
+and a hairline separate records. Direct links still open the full memory. The shared dialog
+keeps actions visible above the phone keyboard.
+
 ### Memory list
 
 A searchable catalog with native sorting and expandable, hairline-separated rows.

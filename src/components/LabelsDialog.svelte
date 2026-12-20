@@ -10,6 +10,8 @@
   import type { RemoteFormEnhanceInstance } from "$app/server";
   import type { z } from "zod";
   import { saveLabel, deleteLabel, mergeLabels } from "#lib/labels.remote.js";
+  import { sortAndFilterCards, type Card } from "#lib/card.js";
+  import MemoryExcerpt from "./MemoryExcerpt.svelte";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
   import ManagerDialog from "./ManagerDialog.svelte";
@@ -18,6 +20,7 @@
 
   let {
     labels,
+    cards,
     ready,
     loadError,
     connected,
@@ -25,6 +28,7 @@
     onclose,
   }: {
     labels: ManagedLabel[];
+    cards: Card[] | undefined;
     ready: boolean;
     loadError: boolean;
     connected: boolean;
@@ -37,10 +41,18 @@
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
   let group = $derived(labels.filter((label) => label.kind === filter));
+  let matching = $derived(
+    term && cards
+      ? sortAndFilterCards(cards, { sort: "title-asc", kinds: [], tags: [] }, term)
+      : [],
+  );
+  let matchingNames = $derived(new Set(matching.flatMap((card) => [...card.tags, ...card.topics])));
   let results = $derived(
     group.filter(
       (label) =>
-        label.name.toLowerCase().includes(term) || label.description.toLowerCase().includes(term),
+        label.name.toLowerCase().includes(term) ||
+        label.description.toLowerCase().includes(term) ||
+        matchingNames.has(label.name),
     ),
   );
 
@@ -65,6 +77,12 @@
   let newName = $state("");
   let description = $state("");
   let sources = $derived(group.filter(({ id }) => sourceIds.includes(id)));
+  let affectedNames = $derived(
+    new Set(editing ? [editing.name] : sources.map((label) => label.name)),
+  );
+  let affected = $derived(
+    cards?.filter((card) => [...card.tags, ...card.topics].some((name) => affectedNames.has(name))),
+  );
   let target = $derived(group.find(({ id }) => id === targetId));
   let targetName = $derived(targetId ? target?.name : newName.trim());
   let canMerge = $derived(
@@ -190,8 +208,11 @@
     </div>
     <label class="memory-field">
       <span>Find {filter}s</span>
-      <input type="search" bind:value={query} placeholder="Name or description" />
+      <input type="search" bind:value={query} placeholder="Name, description or memory text" />
     </label>
+    {#if matching.length}
+      <p class="hint">Search also finds labels on archived memories.</p>
+    {/if}
     <div>
       {#each results as label (label.id)}
         <CatalogEntry
@@ -211,6 +232,26 @@
       {/each}
     </div>
   </div>
+{/snippet}
+
+{#snippet affectedMemories()}
+  <section class="impact" aria-label="Affected memories">
+    <h3 class="label">Affected memories{affected ? ` · ${affected.length}` : ""}</h3>
+    {#if !affected}
+      <p class="hint">Memory previews are unavailable until the board reconnects.</p>
+    {:else if !affected.length}
+      <p class="hint">No memories on this board use this label yet.</p>
+    {:else}
+      <p class="hint">
+        Expand a memory to read it. Each appears once, including archived memories.
+      </p>
+      <div class="choices">
+        {#each affected as card (card.id)}
+          <MemoryExcerpt {card} />
+        {/each}
+      </div>
+    {/if}
+  </section>
 {/snippet}
 
 {#snippet editor()}
@@ -322,6 +363,12 @@
 {#snippet reviewMerge()}
   <div class="stack">
     {#if canMerge}
+      <p class="hint">
+        Active and archived memories keep one copy of “{targetName}”. Merging permanently deletes
+        the replaced {sources.length === 1
+          ? filter + " and its description"
+          : filter + "s and their descriptions"}.
+      </p>
       <div>
         <h3 class="label">Replace</h3>
         {#each sources as source (source.id)}
@@ -339,12 +386,7 @@
         <strong>{targetName}</strong>
         <p class="hint">{(target?.description ?? description) || "No description"}</p>
       </div>
-      <p class="hint">
-        Active and archived memories keep one copy of “{targetName}”. This permanently deletes the
-        selected {sources.length === 1
-          ? filter + " and its description"
-          : filter + "s and their descriptions"}. This cannot be undone.
-      </p>
+      {@render affectedMemories()}
     {:else}
       <p role="alert">Your selection changed. Go back and choose the {filter}s again.</p>
     {/if}
@@ -385,7 +427,12 @@
       </div>
     {/if}
   {:else}
-    {@render editor()}
+    <div class="stack">
+      {#if editing}
+        {@render affectedMemories()}
+      {/if}
+      {@render editor()}
+    </div>
   {/if}
 
   {#snippet actions()}
@@ -440,6 +487,12 @@
 </ManagerDialog>
 
 <style>
+  .impact {
+    border-left: 3px solid var(--theme-ink);
+    background: var(--ink-tint);
+    padding: 1rem;
+  }
+
   .kinds {
     display: flex;
     gap: 0.5rem;

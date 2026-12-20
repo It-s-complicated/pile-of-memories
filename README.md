@@ -380,6 +380,19 @@ Deleting a label requires confirmation and removes only its assignments, never t
 same type. Confirming removes the source definitions and gives each affected card one copy of the
 target, including archived cards. Label changes refresh both labels and card snapshots after commit.
 
+Search the label catalog by name, description or the text of an assigned memory. Archived
+memories are included. Expand any entry under **Affected memories** to read the card before
+saving a label or confirming a merge. A card with several of the labels being replaced appears once.
+If the board is disconnected, the manager marks memory previews unavailable.
+
+## Managing Living Themes
+
+Choose **Living Themes** in **Board tools**. Search titles, syntheses and active linked
+memories, including proposed additions. Compare current and proposed readings and expand a
+memory to check its text. You can also search by text, tag or topic in the editor and read a
+memory before linking or citing it. **Review themes** explains what is sent to OpenCode.
+Only **Request proposals** starts the request.
+
 ## Finding memories
 
 **Board** and **List** share the same search and filters. Use **Filters** for card types, tags and

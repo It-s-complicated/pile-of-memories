@@ -349,9 +349,33 @@ test("a tag removed in a second session cannot be deleted twice or recreated by 
 test("review a merge, go back and keep one existing tag on every affected memory", async ({
   page,
 }) => {
-  await manage(page, "Tags & topics");
+  await signIn(page);
   const dialog = page.getByRole("dialog");
+  const ferry = page.getByRole("article", { name: "Memory: Lantern ferry" });
+  await ferry.getByRole("button", { name: "Edit" }).click();
+  await dialog.getByRole("combobox", { name: "Tags" }).selectOption("Job");
+  await dialog.getByRole("button", { name: "Add", exact: true, disabled: false }).click();
+  await button(page, "Save").click();
+  await expect(ferry).toContainText("Job");
+  const market = page.getByRole("article", { name: "Note: Night market" });
+  await market.getByRole("button", { name: "Edit" }).click();
+  await dialog.getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(market).toBeHidden();
+  await button(page, "Board tools").click();
+  await button(page, "Tags & topics").click();
+  const searchTags = dialog.getByRole("searchbox", { name: "Find tags" });
+  await searchTags.fill("chestnuts");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Project$/i })).toBeHidden();
+  await dialog.getByRole("button", { name: /^Walks$/i }).click();
+  const affected = dialog.getByRole("region", { name: "Affected memories" });
+  await affected.getByText("Night market", { exact: true }).click();
+  await expect(affected).toContainText("Archived");
+  await expect(affected).toContainText("roasted chestnuts");
+  await review(page, "Read an archived assignment");
+  await button(page, "Cancel").click();
+  await expect(searchTags).toHaveValue("chestnuts");
+  await searchTags.clear();
   await review(page, "Tag catalog");
   await button(page, "Merge tags").click();
   const walks = dialog.getByRole("checkbox", { name: /Walks/ });
@@ -369,6 +393,10 @@ test("review a merge, go back and keep one existing tag on every affected memory
   await expect(dialog).toContainText("Job");
   await expect(dialog).toContainText("Project");
   await expect(dialog).toContainText("archived");
+  await expect(affected.getByText("Lantern ferry", { exact: true })).toHaveCount(1);
+  await expect(affected.getByText("Night market", { exact: true })).toHaveCount(1);
+  await affected.getByText("Lantern ferry", { exact: true }).click();
+  await expect(affected).toContainText("harbour lights");
   await review(page, "Review tag merge");
   await button(page, "Back").click();
   await expect(target.getByRole("option", { selected: true })).toHaveText("Project");
@@ -390,6 +418,11 @@ test("compare a proposed update, keep the current theme and reopen it from the b
 }) => {
   await manage(page, "Living Themes");
   const dialog = page.getByRole("dialog");
+  const find = dialog.getByRole("searchbox", { name: "Find themes" });
+  await find.fill("chestnuts");
+  await expect(button(page, "After dark")).toBeVisible();
+  await expect(button(page, "On the water")).toBeHidden();
+  await find.clear();
   await button(page, "Review themes").click();
   await expect(dialog).toContainText("OpenCode");
   await button(page, "Request proposals").click();
@@ -460,7 +493,10 @@ test.describe("Phone management", () => {
     await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour notes");
     const body = dialog.getByRole("textbox", { name: /Synthesis/ });
     await body.fill("A crossing at dusk.");
-    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("ferry");
+    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("harbour lights");
+    await dialog.getByText("Lantern ferry", { exact: true }).tap();
+    await expect(dialog).toContainText("paper lantern");
+    await review(page, "Read before citing");
     await button(page, "Cite Lantern ferry").tap();
     await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
     await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);

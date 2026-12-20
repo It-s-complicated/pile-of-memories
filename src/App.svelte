@@ -163,6 +163,7 @@
 {#if board.labelsOpen}
   <LabelsDialog
     labels={board.vocabulary}
+    cards={board.cardsQuery.connected ? board.cardsQuery.current : undefined}
     ready={board.labelsReady}
     loadError={!!board.labelsQuery.error}
     connected={board.labelsQuery.connected}
