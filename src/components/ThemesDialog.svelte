@@ -157,22 +157,25 @@
 
 {#snippet editor(version: ThemeDraft)}
   <InlinePanel label={original ? "Edit theme" : "New theme"}>
-    <form
-      class="stack"
-      id={formId}
-      onsubmit={(e) => {
-        e.preventDefault();
-        if (!draft?.title.trim()) return;
-        void save(
-          original
-            ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-            : { action: "create", draft },
-        );
-      }}
-    >
-      {@render writing(version)}
+    <div class="stack">
+      <form
+        class="stack"
+        id={formId}
+        onsubmit={(e) => {
+          e.preventDefault();
+          if (!draft?.title.trim()) return;
+          void save(
+            original
+              ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
+              : { action: "create", draft },
+          );
+        }}
+      >
+        {@render writing(version)}
+      </form>
+      <!-- Enter in the source search must not submit the theme form. -->
       {@render links(version)}
-    </form>
+    </div>
   </InlinePanel>
 {/snippet}
 
@@ -433,7 +436,7 @@
       {const theme = $derived(selected)}
       {const target = $derived({ id: theme.id, updatedAt: theme.updatedAt })}
       <button type="button" class="tool-button all" disabled={busy} onclick={() => select()}>
-        All themes
+        Collapse theme
       </button>
       {#if theme.pending}
         <button

@@ -3,6 +3,7 @@
   let { label, children }: { label: string; children: Snippet } = $props();
 
   function reveal(panel: HTMLElement) {
+    // Move to the expanded row after the dialog has focused its new heading.
     queueMicrotask(() => {
       panel.focus({ preventScroll: true });
       panel.scrollIntoView({ block: "start" });

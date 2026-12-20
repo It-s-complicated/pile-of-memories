@@ -304,6 +304,7 @@ test("Escape backs out of a deletion without losing the edit and returns to Boar
   await button(page, "Delete").press("Enter");
   await expect(button(page, "Delete permanently")).toBeEnabled();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Delete")).toBeFocused();
   await expect(name).toHaveValue("Night walks");
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
@@ -502,7 +503,10 @@ test.describe("Phone management", () => {
     await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour notes");
     const body = dialog.getByRole("textbox", { name: /Synthesis/ });
     await body.fill("A crossing at dusk.");
-    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("ferry");
+    const findMemory = dialog.getByRole("searchbox", { name: "Find memories" });
+    await findMemory.fill("ferry");
+    await findMemory.press("Enter");
+    await expect(findMemory).toBeVisible();
     await button(page, "Cite Lantern ferry").tap();
     await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
     await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);
@@ -515,7 +519,7 @@ test.describe("Phone management", () => {
     await button(page, "Save theme").tap();
     await expect(dialog.getByRole("heading", { name: "Harbour notes" })).toBeVisible();
     await expect(dialog.getByText("A crossing at dusk.", { exact: false })).toBeVisible();
-    await button(page, "All themes").tap();
+    await button(page, "Collapse theme").tap();
     await dialog.getByRole("searchbox", { name: "Find themes" }).fill("crossing");
     await expect(button(page, "Harbour notes")).toBeVisible();
     await expect(button(page, "After dark")).toHaveCount(0);
