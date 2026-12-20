@@ -100,6 +100,7 @@
     gap: 1rem;
     box-sizing: border-box;
     height: 100%;
+    min-height: 0;
     width: min(100%, 68rem);
     padding: 1.5rem 1.5rem 0;
     margin-inline: auto;

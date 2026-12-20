@@ -81,15 +81,6 @@
     min-width: 0;
   }
 
-  .disclosure[aria-expanded] {
-    border-color: transparent;
-    background: transparent;
-  }
-
-  .disclosure:hover {
-    background: var(--ink-tint);
-  }
-
   .disclosure span {
     display: -webkit-box;
     line-clamp: 2;
@@ -115,6 +106,11 @@
   }
 
   h2 {
+    display: -webkit-box;
+    line-clamp: 3;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
     margin: 0.45rem 0.6rem;
     font-weight: 620;
     font-size: 1.25rem;
