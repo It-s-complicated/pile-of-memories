@@ -11,6 +11,7 @@
   } from "#lib/themes.js";
   import { editTheme, reviewThemes } from "#lib/themes.remote.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import LivePreview from "./LivePreview.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
   import DeleteAction from "./DeleteAction.svelte";
@@ -146,7 +147,7 @@
 {#snippet reading(version: ThemeDraft, label: string)}
   <article>
     <p class="label">{label}</p>
-    <h3>{version.title}</h3>
+    <h3>{version.title.trim() || "Untitled theme"}</h3>
     <div class="body"><MemoryMarkdown parsed={parseMarkdown(version.body)} /></div>
     {@render members(version.cardIds, "Linked memories")}
   </article>
@@ -352,25 +353,32 @@
   {failure}
   oncancel={back}
   done={!draft && !requesting}
-  wide={!!selected?.pending && !draft}
+  wide={!!draft || !!selected?.pending}
 >
   {#if draft}
-    <form
-      class="stack"
-      id={formId}
-      onsubmit={(e) => {
-        e.preventDefault();
-        if (!draft?.title.trim()) return;
-        void save(
-          original
-            ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-            : { action: "create", draft },
-        );
-      }}
-    >
-      {@render writing(draft)}
-      {@render links(draft)}
-    </form>
+    <LivePreview>
+      <form
+        class="stack"
+        id={formId}
+        onsubmit={(e) => {
+          e.preventDefault();
+          if (!draft?.title.trim()) return;
+          void save(
+            original
+              ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
+              : { action: "create", draft },
+          );
+        }}
+      >
+        {@render writing(draft)}
+        {@render links(draft)}
+      </form>
+      {#snippet preview()}
+        {#if draft}
+          {@render reading(draft, accepting ? "Proposed reading" : "Draft")}
+        {/if}
+      {/snippet}
+    </LivePreview>
   {:else if requesting}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>

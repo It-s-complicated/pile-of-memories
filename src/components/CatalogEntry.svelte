@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { LabelKind } from "#lib/labels.js";
-  import { getPrimaryTagAccent, getTopicTagColor } from "#lib/scene.js";
+  import LabelBadge from "./LabelBadge.svelte";
 
   let {
     name,
@@ -23,12 +23,7 @@
 <button type="button" {disabled} {onclick} aria-describedby={id}>
   <span class="entry">
     {#if kind}
-      <span
-        class={["tag", { primary: kind === "tag" }]}
-        style:--accent={kind === "tag" ? getPrimaryTagAccent(name) : getTopicTagColor(name)}
-      >
-        {name}
-      </span>
+      <LabelBadge {kind} {name} />
     {:else}
       <strong>{name}</strong>
     {/if}
@@ -91,22 +86,6 @@
 
   strong {
     font-weight: 600;
-  }
-
-  .tag {
-    justify-self: start;
-    border: 1px solid color-mix(in oklch, var(--accent) 55%, var(--paper));
-    border-radius: 2px;
-    padding: 0.3rem 0.45rem;
-    color: var(--accent);
-    font: 0.78rem var(--font-label);
-    text-transform: uppercase;
-  }
-
-  .primary {
-    color: var(--paper);
-    background: var(--accent);
-    border-color: transparent;
   }
 
   .metadata {

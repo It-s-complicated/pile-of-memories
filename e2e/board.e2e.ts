@@ -364,6 +364,10 @@ test("review a merge, go back and keep one existing tag on every affected memory
   await expect(walks).toBeChecked();
   const target = dialog.getByRole("combobox", { name: "Merge into" });
   await target.selectOption({ label: "Project" });
+  const preview = dialog.getByRole("region", { name: "Live preview" });
+  await expect(preview).toContainText("Walks");
+  await expect(preview).toContainText("Project");
+  await review(page, "Preview replacements");
   await button(page, "Review merge").click();
   await expect(dialog).toContainText("Walks");
   await expect(dialog).toContainText("Job");
@@ -441,6 +445,15 @@ test.describe("Phone management", () => {
     await expect(dialog.getByRole("alert")).toContainText("already exists");
     await expect(description).toHaveValue("Hand-drawn maps and plans.");
     await name.fill("Drawings");
+    await expect(dialog.getByRole("alert")).toBeHidden();
+    await button(page, "Preview").tap();
+    const preview = dialog.getByRole("region", { name: "Live preview" });
+    await expect(preview).toContainText("Sketches");
+    await expect(preview).toContainText("Draft tag");
+    await expect(preview).toContainText("Drawings");
+    await review(page, "Preview topic conversion");
+    await button(page, "Edit fields").tap();
+    await expect(name).toHaveValue("Drawings");
     await button(page, "Save changes").tap();
     await expect(dialog.getByRole("button", { name: /^Drawings$/i })).toBeVisible();
     const snapshot = await (await page.request.get("/export")).json();
@@ -464,6 +477,11 @@ test.describe("Phone management", () => {
     await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
     await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);
     await review(page, "Select and cite a memory");
+    await button(page, "Preview").tap();
+    const preview = dialog.getByRole("region", { name: "Live preview" });
+    await expect(preview).toContainText("A crossing at dusk.");
+    await expect(preview.getByRole("link", { name: "Lantern ferry" })).toHaveCount(2);
+    await button(page, "Edit fields").tap();
     await context.setOffline(true);
     await button(page, "Save theme").tap();
     await expect(dialog.getByRole("alert")).toBeVisible();
@@ -477,4 +495,22 @@ test.describe("Phone management", () => {
     await expect(button(page, "Harbour notes")).toBeVisible();
     await expect(button(page, "After dark")).toHaveCount(0);
   });
+});
+
+test("the rendered theme and links follow the draft while editing", async ({ page }) => {
+  await manage(page, "Living Themes");
+  await button(page, "After dark").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  const preview = dialog.getByRole("region", { name: "Live preview" });
+  await dialog.getByRole("textbox", { name: /Synthesis/ }).fill("It began with **lanterns**.");
+  await button(page, "Cite Kitchen radio").click();
+  await dialog.getByRole("textbox", { name: "Title" }).fill("After dark at the harbour");
+  await expect(preview.getByRole("heading", { name: "After dark at the harbour" })).toBeVisible();
+  await expect(preview).toContainText("It began with lanterns.");
+  await expect(preview).toContainText("Linked memories · 3");
+  await review(page, "Live theme preview");
+  await button(page, "Cancel").click();
+  await expect(dialog.getByRole("heading", { name: "After dark", exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText("Kitchen radio");
 });

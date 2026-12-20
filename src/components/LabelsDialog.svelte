@@ -12,6 +12,8 @@
   import { saveLabel, deleteLabel, mergeLabels } from "#lib/labels.remote.js";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
+  import LabelBadge from "./LabelBadge.svelte";
+  import LivePreview from "./LivePreview.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
   import DeleteAction from "./DeleteAction.svelte";
@@ -50,6 +52,7 @@
   let editing = $derived(labels.find((label) => label.id === editingId));
   let removed = $derived(!!editingId && !editing);
   let labelForm = $derived(editingId ? saveLabel.for(editingId) : saveLabel);
+  let name = $derived(labelForm.fields.name.value()?.trim());
   let kind = $derived(labelForm.fields.kind.value() ?? filter);
   let failure = $state("");
   let message = $state("");
@@ -125,7 +128,14 @@
     if (form.pending > 1 || !ready || loadError || removed) return;
     failure = "";
     try {
-      if (!(await form.submit().updates())) return;
+      if (!(await form.submit().updates())) {
+        failure =
+          form.fields
+            .allIssues()
+            ?.map((issue) => issue.message)
+            .join(" ") || "Check the label and try again.";
+        return;
+      }
       filter = form.result?.kind ?? kind;
       finish(form.result ? `Saved “${form.result.name}”.` : "Label saved.");
     } catch (caught) {
@@ -207,7 +217,7 @@
 {/snippet}
 
 {#snippet editor()}
-  <form class="stack" id={formId} {...labelForm.enhance(save)}>
+  <form class="stack" id={formId} {...labelForm.enhance(save)} oninput={() => (failure = "")}>
     {#if editingId}<input {...labelForm.fields.id.as("hidden", editingId)} />{/if}
     <label class="memory-field">
       <span>Name</span>
@@ -319,7 +329,7 @@
         <h3 class="label">Replace</h3>
         {#each sources as source (source.id)}
           <div class="summary">
-            <strong>{source.name}</strong>
+            <LabelBadge name={source.name} kind={source.kind} />
             <span class="usage">
               {source.usageCount}
               {source.usageCount === 1 ? "memory" : "memories"}
@@ -329,7 +339,7 @@
       </div>
       <div>
         <h3 class="label">Keep one {filter}</h3>
-        <strong>{targetName}</strong>
+        <LabelBadge name={targetName ?? ""} kind={filter} />
         <p class="hint">{(target?.description ?? description) || "No description"}</p>
       </div>
       <p class="hint">
@@ -347,19 +357,12 @@
 <ManagerDialog
   section={page === "catalog" ? "Board tools" : "Tags & topics"}
   {title}
+  wide={page !== "catalog" && !confirming}
   {busy}
   done={page === "catalog"}
   oncancel={back}
   {message}
-  failure={removed
-    ? "This label was removed. Copy any edits into a new label."
-    : failure ||
-      (page === "edit"
-        ? labelForm.fields
-            .allIssues()
-            ?.map((issue) => issue.message)
-            .join(" ")
-        : "")}
+  failure={removed ? "This label was removed. Copy any edits into a new label." : failure}
 >
   {#if loadError || (ready && !connected)}
     <div class="connection">
@@ -380,13 +383,58 @@
     {#if confirming}
       {@render reviewMerge()}
     {:else}
-      <div class="stack">
-        {@render sourceList()}
-        {@render destination()}
-      </div>
+      <LivePreview>
+        <div class="stack">
+          {@render sourceList()}
+          {@render destination()}
+        </div>
+        {#snippet preview()}
+          {#if canMerge}
+            {@render reviewMerge()}
+          {:else}
+            <p class="hint">
+              {sources.length
+                ? "Choose an existing destination or name a new one."
+                : `Select the ${filter}s to replace.`}
+            </p>
+          {/if}
+        {/snippet}
+      </LivePreview>
     {/if}
   {:else}
-    {@render editor()}
+    <LivePreview>
+      {@render editor()}
+      {#snippet preview()}
+        <div class="stack">
+          {#if editing}
+            <div>
+              <h4 class="label">Current {editing.kind}</h4>
+              <LabelBadge name={editing.name} kind={editing.kind} />
+              <p class="hint">{editing.description || "No description"}</p>
+            </div>
+          {/if}
+          <div>
+            <h4 class="label">Draft {kind}</h4>
+            {#if name}
+              <LabelBadge {name} {kind} />
+              <p class="hint">
+                {labelForm.fields.description.value()?.trim() ||
+                  "Suggestions will use the name alone."}
+              </p>
+            {:else}
+              <p class="hint">Enter a name to preview the {kind}.</p>
+            {/if}
+          </div>
+          {#if editing}
+            <p class="hint">
+              Used on {editing.usageCount}
+              {editing.usageCount === 1 ? "memory" : "memories"}. This count includes archived
+              memories.
+            </p>
+          {/if}
+        </div>
+      {/snippet}
+    </LivePreview>
   {/if}
 
   {#snippet actions()}
@@ -432,7 +480,7 @@
           Review merge
         </button>
       {:else}
-        <button type="submit" form={formId} class="card-button" disabled={!available}>
+        <button type="submit" form={formId} class="card-button" disabled={!available || !name}>
           {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
         </button>
       {/if}
@@ -446,7 +494,8 @@
     gap: 0.5rem;
   }
 
-  h3.label {
+  h3.label,
+  h4.label {
     margin: 0 0 0.6rem;
   }
 
