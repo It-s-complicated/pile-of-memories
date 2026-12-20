@@ -34,7 +34,7 @@
         </button>
       </div>
     {:else}
-      <p>{board.themesReady ? "Create a theme or review suggestions in Manage themes." : "Waiting for themes…"}</p>
+      <p>{board.themesReady ? "Create a theme or review suggestions in Manage." : "Waiting for themes…"}</p>
     {/each}
   </div>
 {/snippet}
@@ -49,7 +49,7 @@
         </svg>
         Themes
       </button>
-      <button class="tool-button" type="button" aria-label="Manage themes" disabled={!board.canOpenMemories} onclick={() => readTheme()}>Manage</button>
+      <button class={board.activeThemes.length ? "tool-button" : "card-button"} type="button" aria-label="Manage themes" disabled={!board.canOpenMemories} onclick={() => readTheme()}>Manage</button>
     </div>
     <div {id} hidden={!expanded}>
       {@render entries()}
@@ -61,14 +61,19 @@
   <div {id} bind:this={panel} class="control-panel choices-panel" popover="auto" role="group" aria-label="Filter by theme">
     <div class="theme-choices">
       <h2>Theme index</h2>
-      <p>Match any selected theme</p>
+      {#if board.activeThemes.length}<p>Match any selected theme</p>{/if}
       {@render entries()}
     </div>
     <footer>
-      <button class="tool-button" type="button" onclick={() => readTheme()}>Manage themes</button>
-      <button class="card-button" type="button" popovertarget={id} popovertargetaction="hide">
-        Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}
-      </button>
+      {#if board.activeThemes.length}
+        <button class="tool-button" type="button" onclick={() => readTheme()}>Manage themes</button>
+        <button class="card-button" type="button" popovertarget={id} popovertargetaction="hide">
+          Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}
+        </button>
+      {:else}
+        <button class="tool-button" type="button" popovertarget={id} popovertargetaction="hide">Close</button>
+        <button class="card-button" type="button" onclick={() => readTheme()}>Manage themes</button>
+      {/if}
     </footer>
   </div>
 {/if}
