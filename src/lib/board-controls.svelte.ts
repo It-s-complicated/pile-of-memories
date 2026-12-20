@@ -124,6 +124,7 @@ export class BoardState implements BoardControls {
   };
   fitResults = () => {
     if (this.listOpen || !this.filters.results.length || this.previewingLayout) return;
+    this.#revealId = undefined;
     void this.viewportController?.fit({
       nodes: this.filters.results.map(({ id }) => ({ id })),
       padding: 0.25,
@@ -448,6 +449,8 @@ export class BoardState implements BoardControls {
   }
 
   locateMemory = (card: Card): void => {
+    // An explicit choice takes priority over a save waiting for the list to close.
+    this.#revealId = undefined;
     this.listOpen = false;
     this.focusCard(card.id);
   };

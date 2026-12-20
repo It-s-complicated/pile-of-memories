@@ -24,7 +24,7 @@
   </div>
   {#if filters.count}
     <div class="selection">
-      <span>{[filters.search.trim(), ...filters.settings.kinds, ...filters.settings.tags, ...filters.themes.map((t) => t.title)].filter(Boolean).join(" · ")}</span>
+      <span>{[filters.search.trim(), ...filters.labels].filter(Boolean).join(" · ")}</span>
       {#if !board.listOpen && filters.results.length}
         <button type="button" class="tool-button" aria-label="Fit matching memories" title="Fit matching memories" onclick={board.fitResults}>Fit</button>
       {/if}

@@ -1,4 +1,5 @@
 import {
+  cardKindLabels,
   memoryListSettingsSchema,
   sortAndFilterCards,
   type Card,
@@ -51,12 +52,12 @@ export class MemoryFilters {
       themeIds: this.themes.map((t) => t.id),
     };
   });
-  count = $derived(
-    this.settings.tags.length +
-      this.settings.kinds.length +
-      this.themes.length +
-      Number(!!this.search.trim()),
-  );
+  labels = $derived([
+    ...this.settings.kinds.map((kind) => cardKindLabels[kind]),
+    ...this.settings.tags,
+    ...this.themes.map((theme) => theme.title),
+  ]);
+  count = $derived(this.labels.length + Number(!!this.search.trim()));
   results = $derived.by(() => {
     const cards = this.#source.activeCards;
     const members = new Set(this.themes.flatMap((theme) => theme.cardIds));
