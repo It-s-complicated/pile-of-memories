@@ -29,6 +29,7 @@
   let { userId }: { userId: string } = $props();
   // The page keys this component by user, giving each account its own board model.
   const board = createBoardControls(untrack(() => userId));
+  let choosingFilters = $state(false);
   const nodeTypes = { memory: MemoryNodeComponent } satisfies NodeTypes;
   onMount(board.mount);
   // Reclaim live streams that SvelteKit ended cleanly, for example after a server restart.
@@ -43,6 +44,11 @@
 <main
   class={["canvas", { list: board.listOpen }]}
   aria-label={board.listOpen ? "Memory list" : "Memory board"}
+  ontogglecapture={(event) => {
+    if (event.target instanceof HTMLElement && event.target.hasAttribute("popover")) {
+      choosingFilters = !!event.currentTarget.querySelector(".choices-panel:popover-open");
+    }
+  }}
   {@attach board.syncCards}
   bind:clientWidth={board.canvasWidth}
   bind:clientHeight={board.canvasHeight}
@@ -54,7 +60,7 @@
     <LayoutReview />
   {/if}
 
-  <div class="board-surface" inert={board.listOpen}>
+  <div class="board-surface" inert={board.listOpen || choosingFilters}>
     <SvelteFlow
       bind:nodes={board.nodes}
       bind:viewport={board.viewport}
@@ -89,7 +95,7 @@
   </div>
 
   {#if board.listOpen}
-    <div class="list-surface">
+    <div class="list-surface" inert={choosingFilters}>
       <MemoryList />
     </div>
   {/if}
@@ -215,7 +221,7 @@
     inset: 0;
   }
 
-  .board-surface[inert] {
+  .list .board-surface {
     opacity: 0;
   }
 
