@@ -51,6 +51,7 @@ Memory cards are Svelte Flow nodes with `type === "memory"`.
 
 - When changing capture, placement, or reorganization, read [GUIDED_MEMORY_PLACEMENT.md](GUIDED_MEMORY_PLACEMENT.md).
 - When changing visual design or background cluster labels, read [DESIGN.md](DESIGN.md).
+- For board UI changes, run `pnpm exec vp run test:ui` and review the [browser checks](README.md#browser-checks) screenshots. Extend the relevant journey with role or label locators and retrying assertions. Keep browser tests on the disposable fictional board.
 - When changing persistence or schema, read [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) and [README.md — Browser cache](README.md#browser-cache).
 - When running locally, configuring authentication, or deploying, read [README.md — Development](README.md#development), [Authentication](README.md#authentication), and [Deployment](README.md#deployment).
 - When adding or changing a request to an external service (Pocket ID, OpenCode, TypeSafe), update its mock in `src/mocks`; read [README.md — Mock mode](README.md#mock-mode).
