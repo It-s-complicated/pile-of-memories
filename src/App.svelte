@@ -73,7 +73,9 @@
       {#if board.boardReady}
         <ViewportStart bind:this={board.viewportController} stored={board.storedViewport} />
       {/if}
-      <ClusterLabels nodes={board.nodes} />
+      {#if !board.filters.count || board.previewingLayout}
+        <ClusterLabels nodes={board.nodes} />
+      {/if}
       <Background variant={BackgroundVariant.Lines} gap={56} patternColor="var(--hairline)" />
       <Controls position="top-right" showLock={false} fitViewOptions={{ maxZoom: 1 }} />
       <ClickableMiniMap

@@ -23,7 +23,7 @@
     position: absolute;
     z-index: 6;
     right: max(1.25rem, env(safe-area-inset-right));
-    bottom: max(1.25rem, env(safe-area-inset-bottom));
+    bottom: max(2rem, env(safe-area-inset-bottom));
   }
 
   .fab {

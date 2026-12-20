@@ -215,6 +215,18 @@ select {
   background: var(--sheet);
 }
 
+.svelte-flow .svelte-flow__attribution {
+  padding: 0;
+  background: var(--paper);
+}
+
+.svelte-flow .svelte-flow__attribution a {
+  display: block;
+  padding-inline: 0.35rem;
+  color: var(--muted);
+  line-height: 24px;
+}
+
 .svelte-flow__controls {
   overflow: hidden;
   border: 1px solid var(--hairline);

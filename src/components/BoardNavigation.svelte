@@ -114,11 +114,13 @@
   }
 
   @media (max-width: 460px) {
-    .actions :global(svg) {
+    .actions :global(.view-switch svg),
+    .actions > :global(button > svg) {
       display: none;
     }
 
-    .actions :global(.tool-button) {
+    .actions :global(.view-switch button),
+    .actions > :global(button) {
       min-width: 44px;
       padding-inline: 0.35rem;
       font-size: 0.85rem;

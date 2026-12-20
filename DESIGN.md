@@ -233,7 +233,8 @@ the viewport — the drawer's inner edge. It carries no interaction.
   Board tools holds archive, label and theme management, layout, export and sign-out.
   Arrange mode stays visible when dragging is enabled.
 - The minimap shows each card’s primary tag colors as hard split segments.
-  Unmatched cards fade together with their minimap entries.
+  Unmatched cards fade together with their minimap entries. Background cluster names
+  disappear while filtering so they do not obscure the results.
 - Zoom and fit controls sit at the top right. Capture remains available in either view.
 - During layout preview only Cancel and Apply layout replace normal board actions.
 - Notices use a paper surface and stay clear of capture. Dismissible cache warnings
