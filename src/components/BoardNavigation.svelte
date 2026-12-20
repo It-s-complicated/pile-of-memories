@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getBoardControls } from "#lib/board-controls.svelte.js";
   import BoardTools from "./BoardTools.svelte";
+  import CaptureButton from "./CaptureButton.svelte";
   import FilterMenu from "./FilterMenu.svelte";
   import ThemeMenu from "./ThemeMenu.svelte";
   import ViewSwitch from "./ViewSwitch.svelte";
@@ -9,7 +10,7 @@
   const filters = board.filters;
 </script>
 
-<div class={["control-panel navigation", { list: board.listOpen }]}>
+<div class={["control-panel plate", { list: board.listOpen }]}>
   <div class="identity">
     <div>
       <h1>Pile of Memories</h1>
@@ -20,11 +21,6 @@
       </p>
     </div>
     <BoardTools />
-  </div>
-  <div class="actions">
-    <ViewSwitch />
-    <FilterMenu />
-    <ThemeMenu />
   </div>
   {#if filters.count}
     <div class="selection">
@@ -37,54 +33,49 @@
   {/if}
 </div>
 
+<div class="dock" role="group" aria-label="Browse and capture">
+  <div class="control-panel actions">
+    <ViewSwitch />
+    <FilterMenu />
+    <ThemeMenu />
+  </div>
+  <CaptureButton onclick={board.openCapture} />
+</div>
+
 <style>
-  .navigation {
+  .plate {
     position: absolute;
     top: var(--edge);
     left: var(--edge);
     z-index: 6;
-    width: min(23rem, calc(100% - 5.25rem));
+    width: min(17rem, calc(100% - 5.25rem));
   }
 
-  .navigation.list {
+  .plate.list {
     position: relative;
     inset: auto;
-    align-self: start;
-    width: 100%;
-  }
-
-  @media (min-width: 701px) and (max-width: 1020px) {
-    .navigation.list {
-      width: 23rem;
-      margin-left: var(--edge);
-    }
-  }
-
-  @media (max-width: 700px) {
-    .navigation.list {
-      border: 0;
-      border-bottom: 1px solid var(--hairline);
-      border-radius: 0;
-      box-shadow: none;
-    }
+    margin-inline: auto;
+    width: min(100%, 68rem);
+    padding: 0.75rem 1.5rem 0;
+    border: 0;
+    box-shadow: none;
   }
 
   .identity,
-  .actions,
   .selection {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.3rem;
+    padding: 0.4rem 0.4rem 0.4rem 0.9rem;
   }
 
-  .identity {
-    padding-left: 0.8rem;
+  .list .identity {
+    padding: 0;
   }
 
   h1 {
     margin: 0;
-    font-size: 1rem;
+    font-size: 1.1rem;
     font-weight: 650;
     letter-spacing: -0.02em;
   }
@@ -95,14 +86,15 @@
     color: var(--muted);
   }
 
-  .actions, .selection {
+  .selection {
+    gap: 0.4rem;
+    padding-block: 0.15rem;
     border-top: 1px solid var(--hairline);
+    background: var(--ink-tint);
   }
 
-  .selection {
-    gap: 0.5rem;
-    background: var(--ink-tint);
-    padding-left: 0.8rem;
+  .list .selection {
+    margin-top: 0.5rem;
   }
 
   .selection span {
@@ -113,35 +105,90 @@
     text-overflow: ellipsis;
   }
 
-  @media (max-width: 460px) {
-    .actions :global(.view-switch svg),
-    .actions > :global(button > svg) {
-      display: none;
-    }
+  .dock {
+    position: absolute;
+    z-index: 6;
+    bottom: var(--dock-inset);
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
 
-    .actions :global(.view-switch button),
-    .actions > :global(button) {
-      min-width: 44px;
-      padding-inline: 0.35rem;
-      font-size: 0.85rem;
+  .actions {
+    display: flex;
+    align-items: stretch;
+    gap: 0.3rem;
+    padding: 0.4rem;
+  }
+
+  .actions > :global(button),
+  .actions :global(.view-switch button) {
+    min-height: 44px;
+    padding-inline: 1rem;
+  }
+
+  @media (min-width: 701px) {
+    .actions :global(.view-switch button) {
+      flex: auto;
     }
   }
 
-  @media (max-height: 520px) and (min-width: 640px) {
-    .navigation.list {
+  @media (max-width: 700px) {
+    .plate.list {
+      padding: 0.6rem 1rem 0;
+    }
+
+    .dock {
+      width: min(26rem, calc(100% - 1.5rem));
+      gap: 0.5rem;
+    }
+
+    .actions {
+      flex: 1;
       display: grid;
-      grid-template-columns: 1fr max-content;
-      width: calc(100% - 2 * var(--edge));
-      margin: 0 var(--edge);
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      padding: 0.25rem;
+      gap: 0.125rem;
+    }
+
+    .actions :global(.view-switch) {
+      grid-column: span 2;
+    }
+
+    .actions > :global(button),
+    .actions :global(.view-switch button) {
+      flex-direction: column;
+      gap: 0.25rem;
+      padding: 0.45rem 0;
+      font-size: 0.78rem;
+    }
+
+    .actions > :global(button svg),
+    .actions :global(.view-switch svg) {
+      width: 20px;
+      height: 20px;
+    }
+  }
+
+  @media (max-height: 520px) {
+    .plate.list {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      padding: 0.5rem 1rem 0;
+    }
+
+    .list .identity {
+      gap: 0.5rem;
     }
 
     .list .selection {
-      grid-column: 1 / -1;
-    }
-
-    .list .actions {
+      flex: 1;
+      min-width: 0;
+      margin-top: 0;
       border-top: 0;
-      gap: 0.45rem;
     }
   }
 </style>

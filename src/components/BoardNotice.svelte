@@ -20,7 +20,7 @@
   .status-pill {
     position: absolute;
     z-index: 7;
-    bottom: 5.5rem;
+    bottom: 7rem;
     left: 50%;
     display: flex;
     align-items: center;
@@ -48,7 +48,7 @@
 
   @media (max-width: 900px) {
     .status-pill {
-      bottom: 8.5rem;
+      bottom: 14rem;
     }
   }
 

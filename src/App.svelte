@@ -19,7 +19,6 @@
   import ThemesDialog from "./components/ThemesDialog.svelte";
   import LabelsDialog from "./components/LabelsDialog.svelte";
   import BoardNavigation from "./components/BoardNavigation.svelte";
-  import CaptureButton from "./components/CaptureButton.svelte";
   import LayoutReview from "./components/LayoutReview.svelte";
   import BoardNotice from "./components/BoardNotice.svelte";
   import ArchiveDialog from "./components/ArchiveDialog.svelte";
@@ -49,7 +48,6 @@
 >
   {#if !board.previewingLayout}
     <BoardNavigation />
-    <CaptureButton onclick={board.openCapture} />
   {:else}
     <LayoutReview />
   {/if}
@@ -197,6 +195,7 @@
     position: relative;
     height: 100dvh;
     overflow: clip;
+    --dock-inset: max(2rem, env(safe-area-inset-bottom));
   }
 
   /* The drawer's inner edge: a fixed hairline frame around the sheet. */
@@ -220,35 +219,40 @@
   }
 
   .canvas.list {
-    display: grid;
-    grid-template-columns: 23rem minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
+    padding: var(--edge) var(--edge) 0;
     box-sizing: border-box;
-    gap: 1rem;
-    padding: var(--edge);
+    background: var(--paper);
   }
 
   .list-surface {
+    flex: 1;
     min-height: 0;
+    padding-bottom: calc(var(--dock-inset) + 4.75rem);
   }
 
-  @media (max-width: 1020px) {
+  @media (max-height: 520px) {
     .canvas.list {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 0;
-      background: var(--paper);
-      padding: var(--edge) 0 0;
+      --dock-inset: max(0.75rem, env(safe-area-inset-bottom));
+      padding: 0;
     }
   }
 
   @media (max-width: 700px) {
     .canvas.list {
-      padding-top: 0;
+      padding: 0;
     }
 
     .canvas.list::after {
       display: none;
+    }
+  }
+
+  /* Leave the lower edge for the main actions on narrower boards. */
+  @media (max-width: 1030px) {
+    .canvas:has(:global(.dock)) :global(.svelte-flow__minimap.bottom) {
+      bottom: calc(var(--dock-inset) + 4rem);
     }
   }
 

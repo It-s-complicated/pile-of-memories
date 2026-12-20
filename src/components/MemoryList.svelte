@@ -7,6 +7,7 @@
   import { cardKindLabels, type MemoryListSettings } from "#lib/card.js";
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor } from "#lib/scene.js";
+  import ThemeLabel from "./ThemeLabel.svelte";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
 
   const board = getBoardControls();
@@ -46,16 +47,15 @@
                       · Created <time datetime={card.createdAt}>{dateFormatter.format(new Date(card.createdAt))}</time>
                     </span>
                   </span>
-                  {#if card.tags.length || card.topics.length}
-                    <span class="memory-tags" aria-label={`Tags for ${card.title}`}>
-                      {#each card.tags as tag (tag.toLowerCase())}
-                        <span class="primary" style:--tag-color={getPrimaryTagAccent(tag)}>{tag}</span>
-                      {/each}
-                      {#each card.topics as topic (topic.toLowerCase())}
-                        <span style:--tag-color={getTopicTagColor(topic)}>{topic}</span>
-                      {/each}
-                    </span>
-                  {/if}
+                  <span class="memory-tags">
+                    {#each card.tags as tag (tag.toLowerCase())}
+                      <span class="primary" style:--tag-color={getPrimaryTagAccent(tag)}>{tag}</span>
+                    {/each}
+                    {#each card.topics as topic (topic.toLowerCase())}
+                      <span style:--tag-color={getTopicTagColor(topic)}>{topic}</span>
+                    {/each}
+                    <ThemeLabel cardId={card.id} />
+                  </span>
                 </span>
               </summary>
               <div class="memory-body">
@@ -119,7 +119,7 @@
     scrollbar-gutter: stable;
     margin: 0;
     border-block-start: 1px solid var(--hairline);
-    padding: 0 0 6rem;
+    padding: 0 0 1rem;
     list-style: none;
   }
 
@@ -308,6 +308,10 @@
   }
 
   @media (max-height: 520px) {
+    .empty-list p {
+      margin: 0 0 0.4rem;
+    }
+
     h2 {
       display: none;
     }

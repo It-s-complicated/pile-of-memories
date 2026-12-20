@@ -83,6 +83,7 @@ export type BoardControls = {
   readonly layoutStale: boolean;
   showCardDialog(dialog: HTMLDialogElement): () => void;
   openExploration(id: string): void;
+  openCapture(): void;
   openList(): void;
   closeList(): void;
   readonly listOpen: boolean;

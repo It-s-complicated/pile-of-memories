@@ -232,6 +232,9 @@ the viewport — the drawer's inner edge. It carries no interaction.
 - The floating navigation groups **Board**, **List**, **Filters** and **Themes**.
   Board tools holds archive, label and theme management, layout, export and sign-out.
   Arrange mode stays visible when dragging is enabled.
+- The bottom dock puts the view switch, filters and themes next to capture. On phones
+  each control stacks its icon and name in a single touch target. List rows stop above
+  the dock. A bookmark on a memory shows a linked theme and counts any others.
 - The minimap shows each card’s primary tag colors as hard split segments.
   Unmatched cards fade together with their minimap entries. Background cluster names
   disappear while filtering so they do not obscure the results.

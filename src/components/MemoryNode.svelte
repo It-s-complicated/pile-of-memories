@@ -17,6 +17,7 @@
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor, type MemoryNode } from "#lib/scene.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import ThemeLabel from "./ThemeLabel.svelte";
   import CardThemes from "./CardThemes.svelte";
   import RelatedMemories from "./RelatedMemories.svelte";
   import TagEditor from "./TagEditor.svelte";
@@ -149,6 +150,7 @@
         {/if}
       </svg>
       {cardKindLabels[data.kind]}
+      <ThemeLabel cardId={id} />
     </div>
     <p class="card-meta">
       <time datetime={data.createdAt}>Created {createdDate}</time>
@@ -383,8 +385,13 @@
     letter-spacing: 0.04em;
   }
 
+  .card-kind > svg {
+    flex: none;
+  }
+
   .card-kind {
     grid-column: 1 / -1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 0.4rem;
