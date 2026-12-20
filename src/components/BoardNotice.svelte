@@ -46,6 +46,11 @@
     color: var(--danger);
   }
 
+  .status-pill button {
+    flex: none;
+    white-space: nowrap;
+  }
+
   @media (max-width: 900px) {
     .status-pill {
       bottom: 14rem;

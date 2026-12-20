@@ -25,9 +25,10 @@
     draft?.body ?? untrack(() => getSharedMemoryBody((page.shallow?.url ?? page.url).searchParams)) ?? "",
   );
   let saveAsNew = $state(false);
-  let saved = $state(false);
+  let closing = $state(false);
   let persistenceError = $state("");
-  const canSave = $derived(!saving && !saved && !!body.trim() && body.length <= 8000 && (!draft || !!title.trim()));
+  const busy = $derived(saving || closing);
+  const canSave = $derived(!busy && !!body.trim() && body.length <= 8000 && (!draft || !!title.trim()));
   const draftLifecycle = createDraftLifecycle(() => {
     if (!draft?.exploration) return;
     const { sessionId, runId, ideaIndex, sourceCardCount } = draft.exploration;
@@ -43,8 +44,11 @@
     queueMicrotask(() => textarea.focus());
   }
 
-  function cancelCapture(): void {
-    if (!saving) onclose();
+  function closeCapture(): void {
+    if (busy || draftLifecycle.dismissed) return;
+    // History traversal is asynchronous. A second Escape must not leave the board.
+    closing = true;
+    onclose();
   }
 
   async function save(event: SubmitEvent): Promise<void> {
@@ -58,10 +62,6 @@
         body,
         ...(draft ? { title, kind, sourceIds: draft.sourceIds, exploration: draft.exploration } : {}),
       }));
-      // Keep Save disabled until history has actually closed the editor.
-      saved = true;
-      if (!draftLifecycle.dismissed) onclose();
-      saving = false;
     } catch (error) {
       // Back can change the URL while the request is pending. The board keeps this
       // editor mounted until the outcome is known so the original text survives.
@@ -71,17 +71,22 @@
         saveAsNew = true;
       }
       persistenceError = getErrorMessage(error, "Could not confirm the save. Please try again.");
+      return;
+    } finally {
       saving = false;
     }
+    closeCapture();
   }
 </script>
 
+<!-- Repeated Escape can produce a cancel event that preventDefault cannot stop. -->
 <dialog
   class="memory-dialog capture"
   aria-labelledby="new-memory-title"
+  closedby={busy ? "none" : "closerequest"}
   oncancel={(event) => {
     event.preventDefault();
-    cancelCapture();
+    closeCapture();
   }}
   {@attach showModal}
   {@attach fitKeyboard}
@@ -93,7 +98,7 @@
     {#if draft}
       <label class="memory-field">
         <span>Card type</span>
-        <select bind:value={kind} disabled={saving}>
+        <select bind:value={kind} disabled={busy}>
           {#each Object.entries(cardKindLabels) as [value, label] (value)}
             <option {value}>{label}</option>
           {/each}
@@ -101,7 +106,7 @@
       </label>
       <label class="memory-field">
         <span>Title</span>
-        <input bind:value={title} maxlength="80" required disabled={saving} />
+        <input bind:value={title} maxlength="80" required disabled={busy} />
       </label>
     {/if}
     <label class="memory-field">
@@ -112,7 +117,7 @@
         autocapitalize="sentences"
         maxlength="8000"
         required
-        disabled={saving}
+        disabled={busy}
         {@attach focusCapture}
       ></textarea>
     </label>
@@ -121,7 +126,7 @@
     {/if}
     {#if persistenceError}<p role="alert">{persistenceError}</p>{/if}
     <footer>
-      <button type="button" class="secondary-button" disabled={saving} onclick={cancelCapture}>Cancel</button>
+      <button type="button" class="secondary-button" disabled={busy} onclick={closeCapture}>Cancel</button>
       <button type="submit" class="card-button" disabled={!canSave}>{saving ? "Saving…" : saveAsNew ? "Save as new memory" : "Save"}</button>
     </footer>
   </form>

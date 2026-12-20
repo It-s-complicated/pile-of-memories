@@ -7,6 +7,8 @@ dist
 *.sqlite*
 *.db*
 .vitest
+playwright-report
+test-results
 .git
 .env
 .env.*

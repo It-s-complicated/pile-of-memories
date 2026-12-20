@@ -93,6 +93,45 @@ Production builds contain none of their code. `src/mocks/mocks.test.ts` runs
 the app's real provider calls against the mocks, so it fails when a request changes in a way they
 cannot answer.
 
+### Browser checks
+
+After installing dependencies, run this once and repeat it after a Playwright upgrade.
+
+```sh
+pnpm exec playwright install --with-deps chromium webkit
+```
+
+Run **`pnpm exec vp run test:ui`** from the repository root. Each test starts the app in
+its own temporary directory under `.data/`, signs in through **Continue with Pocket ID** and
+uses the local provider mocks. It gets a fresh browser context and SQLite board. The server
+uses only the mock configuration and removes its directory on exit, including after a failure.
+Your `.env`, normal mock board and snapshot stay separate.
+
+For manual checks or other runners, `node e2e/server.ts` serves the same
+[four fictional memories](e2e/seed.ts) at `http://127.0.0.1:5191`. Open a fresh private
+session. **Lantern ferry** belongs to both active themes. **Pocket tide map** starts offscreen
+at the test's 1280px desktop width. Hidden and proposed themes should stay out of the filter.
+Stop with Ctrl+C and restart for a fresh board or changed source. Keep this server on loopback.
+Set `UI_TEST_PORT=5291` to change the port. The suite uses the base port and the next port
+for its two workers and refuses to reuse running servers.
+
+#### Reviewing a UI change
+
+Run `pnpm exec playwright show-report` locally. For CI, download **board-browser-report** from
+the **Browser checks** workflow within seven days, extract it, and pass the extracted directory
+to the same command. The report includes screenshots on success and a trace and screenshot on
+failure. Only attach fictional data to reviews.
+
+- Check the phone and desktop screenshots for clipped text, distracting overlaps, and whether
+  the selected view and next action are clear. Playwright checks hit targets, visible controls,
+  focus, saving, history and filtering. The keyboard simulation reduces the visual viewport to
+  400 CSS pixels. Axe checks selected states for automated WCAG A and AA violations.
+- On a physical phone, try both views one-handed. Check reach, the real keyboard, safe areas,
+  and whether Save and Cancel stay usable. Check focus order and announcements with a screen
+  reader. Record the device, browser and any checks still outstanding.
+- For sharing changes, also try the installed app from the [Android Share sheet](#receive-shared-text-and-links)
+  with fictional text and a link. The automated test starts at the incoming URL.
+
 ### Local development snapshot
 
 To work on a **disposable local copy**, use an unmodified [Export](#export) JSON file.

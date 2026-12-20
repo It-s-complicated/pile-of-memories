@@ -1,0 +1,284 @@
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { review, signIn, test } from "./board.ts";
+
+function button(page: Page, name: string) {
+  return page.getByRole("button", { name, exact: true });
+}
+
+function draft(page: Page) {
+  return page.getByRole("textbox", { name: "What do you want to remember?" });
+}
+
+async function checkDock(page: Page) {
+  const dock = page.getByRole("group", { name: "Browse and capture" });
+  const { width, height } = page.viewportSize()!;
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    "Page width",
+  ).toBeLessThanOrEqual(width);
+  expect((await dock.boundingBox())!.y, "Dock in the lower half").toBeGreaterThan(height / 2);
+  for (const name of ["Board", "List", "Filters", "Themes", "New memory"]) {
+    const target = dock.getByRole("button", { name, exact: true });
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await target.tap({ trial: true });
+    const { width, height } = (await target.boundingBox())!;
+    expect(Math.min(width, height), `${name} touch target in CSS pixels`).toBeGreaterThanOrEqual(
+      44,
+    );
+  }
+}
+
+// A phone keyboard can shrink just the visual viewport, leaving 100dvh unchanged.
+async function checkKeyboard(page: Page, name: string, ...controls: Locator[]) {
+  const height = 400;
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, "height", { value: height, configurable: true });
+    viewport.dispatchEvent(new Event("resize"));
+  }, height);
+  for (const control of controls) {
+    await expect(control).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() => control.evaluate((el) => el.getBoundingClientRect().bottom), {
+        message: `${String(control)} should be above the keyboard`,
+      })
+      .toBeLessThanOrEqual(height);
+    await control.tap({ trial: true });
+  }
+  await review(page, name, height);
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!;
+    Reflect.deleteProperty(viewport, "height");
+    viewport.dispatchEvent(new Event("resize"));
+  });
+}
+
+test.describe("Phone", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  test("one tap from Board opens a focused editor above the keyboard", async ({ page }) => {
+    await signIn(page);
+    await expect(page.getByRole("article", { name: "Memory: Lantern ferry" })).toContainText(
+      "After dark",
+    );
+    await checkDock(page);
+    await review(page, "Phone board");
+    await button(page, "New memory").tap();
+    await expect(draft(page)).toBeFocused();
+    await expect(page).toHaveURL("/?action=new-memory");
+    await draft(page).fill("The tide came in during the last song.");
+    await checkKeyboard(
+      page,
+      "Capture above the keyboard",
+      draft(page),
+      button(page, "Cancel"),
+      button(page, "Save"),
+    );
+    await button(page, "Cancel").tap();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(button(page, "Board")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("one tap from List keeps an offline draft and retry saves it once", async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await signIn(page);
+    await button(page, "List").tap();
+    const list = page.getByRole("region", { name: "Memory list" });
+    await expect(list.getByRole("listitem")).toHaveCount(4);
+    await checkDock(page);
+    await review(page, "Phone list");
+    const last = list.getByRole("listitem").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    const dock = page.getByRole("group", { name: "Browse and capture" });
+    expect(
+      await last.evaluate((el) => el.getBoundingClientRect().bottom),
+      "Last row above the dock",
+    ).toBeLessThanOrEqual((await dock.boundingBox())!.y);
+    await button(page, "New memory").tap();
+    await expect(draft(page)).toBeFocused();
+    const text = "Idea for a moonlit crossing";
+    await draft(page).fill(text);
+    await context.setOffline(true);
+    await button(page, "Save").tap();
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+      "Connect to the internet",
+    );
+    await expect(draft(page)).toHaveValue(text);
+    await context.setOffline(false);
+    await button(page, "Save").tap();
+    await expect(page.getByText("Memory saved", { exact: true })).toBeVisible();
+    await expect(list.getByRole("listitem").filter({ hasText: text })).toHaveCount(1);
+    await page.reload();
+    await expect(page.getByRole("article", { name: `Idea: ${text}` })).toHaveCount(1);
+    const snapshot = await (await page.request.get("/export")).json();
+    expect(snapshot.memories).toHaveLength(5);
+    expect(snapshot.memories).toContainEqual(expect.objectContaining({ body: text }));
+    expect(snapshot.pendingMemories).toEqual([]);
+  });
+
+  test("shared text survives sign-in and leaves no draft in history", async ({ page }) => {
+    const share = new URLSearchParams({
+      action: "new-memory",
+      share_title: "Harbour timetable",
+      share_text: "Look up the last ferry",
+      share_url: "https://example.test/tides",
+    });
+    await signIn(page, `/?${share}`);
+    await expect(draft(page)).toHaveValue(
+      "Harbour timetable\n\nLook up the last ferry\n\nhttps://example.test/tides",
+    );
+    await expect(page).toHaveURL("/?action=new-memory");
+    await draft(page).fill("Edited timetable");
+    await page.goBack();
+    await expect(page).toHaveURL("/");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await page.goForward();
+    await expect(draft(page)).toHaveValue("");
+  });
+
+  test("overlapping active themes, search and tags stay in sync across views", async ({ page }) => {
+    await signIn(page);
+    await button(page, "Themes").tap();
+    const choices = page.getByRole("group", { name: "Filter by theme" });
+    await expect(choices.getByRole("checkbox")).toHaveCount(2);
+    await choices.getByRole("checkbox", { name: /On the water/ }).tap();
+    const night = choices.getByRole("checkbox", { name: /After dark/ });
+    await night.tap();
+    await expect(button(page, "Show 3 memories")).toBeVisible();
+    await review(page, "Overlapping themes");
+    await night.tap();
+    await button(page, "Show 2 memories").tap();
+    await button(page, "List").tap();
+    const rows = page.getByRole("region", { name: "Memory list" }).getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    const ferry = rows.filter({ hasText: "Lantern ferry" });
+    await expect(ferry).toContainText("On the water");
+    await expect(ferry).toContainText("+1");
+    await expect(rows.filter({ hasText: "Pocket tide map" })).toBeVisible();
+    await page.getByRole("searchbox").fill("lantern");
+    await expect(rows).toHaveCount(1);
+    await button(page, "Board").tap();
+    await button(page, "Filters").tap();
+    const search = page.getByRole("searchbox", { name: "Search memories" });
+    await expect(search).toHaveValue("lantern");
+    await search.fill("ferry");
+    await checkKeyboard(
+      page,
+      "Filters above the keyboard",
+      search,
+      button(page, "Clear all"),
+      button(page, "Show 2 memories"),
+    );
+    await page.getByRole("checkbox", { name: "Walks" }).tap();
+    await button(page, "Show 1 memory").tap();
+    await button(page, "List").tap();
+    await expect(search).toHaveValue("ferry");
+    await expect(rows).toHaveCount(1);
+    await expect(ferry).toBeVisible();
+    await page.reload();
+    await button(page, "List").tap();
+    await expect(search).toHaveValue("");
+    await expect(rows).toHaveCount(1);
+    await expect(ferry).toBeVisible();
+    await button(page, "Clear filters").tap();
+    await expect(rows).toHaveCount(4);
+    await expect(search).toHaveValue("");
+  });
+});
+
+test("repeated Escape during a failed save leaves the draft visible for retry", async ({
+  page,
+}) => {
+  await signIn(page);
+  await button(page, "List").click();
+  await button(page, "New memory").click();
+  const text = "Lanterns on the breakwater";
+  await draft(page).fill(text);
+
+  const pending = Promise.withResolvers<Route>();
+  const interception = await page.route("**/*", (route, request) => {
+    if (request.method() !== "POST") return route.fallback();
+    pending.resolve(route);
+  });
+  await button(page, "Save").click();
+  const save = await pending.promise;
+  // Give the browser a frame to process each native dialog close request.
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await save.abort();
+  await interception.dispose();
+
+  const dialog = page.getByRole("dialog", { name: "New memory" });
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(draft(page)).toHaveValue(text);
+  await expect(draft(page)).toBeEditable();
+  await button(page, "Save").click();
+  await expect(dialog).toBeHidden();
+  const list = page.getByRole("region", { name: "Memory list" });
+  await expect(list.getByRole("listitem").filter({ hasText: text })).toHaveCount(1);
+});
+
+for (const action of ["Cancel", "Save"]) {
+  test(`${action} and a quick Escape close only the editor`, async ({ page }) => {
+    await signIn(page, "/?previous");
+    await expect(button(page, "New memory")).toBeVisible();
+    await page.goto("/");
+    await button(page, "List").click();
+    await button(page, "New memory").click();
+    const text = "Low tide at the lighthouse";
+    await draft(page).fill(text);
+
+    // Request the same dismissal as Escape while the first Back is underway.
+    const dialog = page.getByRole("dialog", { name: "New memory" });
+    await dialog.evaluate((editor: HTMLDialogElement) => {
+      window.navigation.addEventListener("navigate", () => editor.requestClose(), { once: true });
+    });
+    await button(page, action).click();
+    await expect(dialog).toBeHidden();
+    await page.goForward();
+    await expect(draft(page)).toHaveValue("");
+    await page.goBack();
+    await expect(page).toHaveURL("/");
+    const list = page.getByRole("region", { name: "Memory list" });
+    await expect(list).toBeVisible();
+    await expect(list.getByRole("listitem").filter({ hasText: text })).toHaveCount(
+      action === "Save" ? 1 : 0,
+    );
+  });
+}
+
+test("keyboard Locate reveals and focuses the match, Clear and Escape return focus", async ({
+  page,
+}) => {
+  await signIn(page);
+  const card = page.getByRole("article", { name: "Idea: Pocket tide map" });
+  await expect(card).toBeVisible();
+  await expect(card).not.toBeInViewport();
+  const originalWidth = (await card.boundingBox())!.width;
+  await review(page, "Desktop board");
+  await button(page, "List").press("Enter");
+  await page.getByRole("searchbox").fill("tide");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "Sort memories" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Locate on board")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Locate on board")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(card).toBeFocused();
+  await expect(card).toBeInViewport({ ratio: 1 });
+  expect((await card.boundingBox())!.width, "Locate preserves zoom").toBeCloseTo(originalWidth);
+  await button(page, "Clear filters").press("Enter");
+  await expect(button(page, "Filters")).toBeFocused();
+  await button(page, "New memory").press("Enter");
+  await expect(draft(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button(page, "New memory")).toBeFocused();
+});
