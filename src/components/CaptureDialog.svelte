@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { cardKindLabels, type CaptureInput, type CardKind } from "../lib/card";
   import { getErrorMessage } from "../lib/errors";
-  import { showModal } from "../lib/dialog";
+  import { fitKeyboard, showModal } from "../lib/dialog";
   import type { IdeaDraft } from "../lib/exploration";
   import { trackExplorationEvent } from "../lib/exploration-analytics.remote";
   import { createDraftLifecycle } from "../lib/draft-lifecycle";
@@ -41,24 +41,6 @@
 
   function focusCapture(textarea: HTMLTextAreaElement): void {
     queueMicrotask(() => textarea.focus());
-  }
-
-  // Some phone keyboards resize only the visual viewport, leaving a fixed
-  // dialog's footer beneath the keyboard even with dynamic viewport units.
-  function fitKeyboard(dialog: HTMLDialogElement) {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-    const resize = () => {
-      dialog.style.setProperty("--visible-height", viewport.height + "px");
-      dialog.style.setProperty("--visible-top", viewport.offsetTop + "px");
-    };
-    resize();
-    viewport.addEventListener("resize", resize);
-    viewport.addEventListener("scroll", resize);
-    return () => {
-      viewport.removeEventListener("resize", resize);
-      viewport.removeEventListener("scroll", resize);
-    };
   }
 
   function cancelCapture(): void {

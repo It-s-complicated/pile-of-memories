@@ -110,14 +110,14 @@
 
   h2 {
     margin: 0;
-    font-size: 1.15rem;
+    font-size: 1.25rem;
     font-weight: 600;
   }
 
   p {
     margin: 0.4rem 0.5rem 0.75rem;
     color: var(--muted);
-    font-size: 0.88rem;
+    font-size: 0.9rem;
     line-height: 1.45;
   }
 
@@ -145,7 +145,7 @@
     min-height: var(--control-size);
     padding: 0.4rem 0.2rem 0.4rem 0.5rem;
     overflow-wrap: anywhere;
-    font-size: 0.91rem;
+    font-size: 0.9rem;
     line-height: 1.35;
     cursor: pointer;
   }
