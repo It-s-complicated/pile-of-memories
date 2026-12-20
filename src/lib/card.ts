@@ -54,6 +54,16 @@ export const memoryListSettingsSchema = z
   .strict();
 export type MemoryListSettings = z.infer<typeof memoryListSettingsSchema>;
 
+// A catalog search should not return every label that happens to share a card
+// with the label being looked up.
+export function findMemoriesByText(cards: Card[], search: string): Card[] {
+  const term = search.trim().toLowerCase();
+  if (!term) return [];
+  return cards.filter(
+    (card) => card.title.toLowerCase().includes(term) || card.body.toLowerCase().includes(term),
+  );
+}
+
 export function sortAndFilterCards(
   cards: Card[],
   settings: Pick<MemoryListSettings, "sort" | "kinds" | "tags">,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sortAndFilterCards, type Card } from "#lib/card.js";
+  import { findMemoriesByText, sortAndFilterCards, type Card } from "#lib/card.js";
   import MemoryExcerpt from "./MemoryExcerpt.svelte";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
@@ -42,15 +42,7 @@
   let requesting = $state(false);
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
-  let matchingIds = $derived(
-    new Set(
-      term
-        ? sortAndFilterCards(cards, { sort: "title-asc", kinds: [], tags: [] }, term).map(
-            (card) => card.id,
-          )
-        : [],
-    ),
-  );
+  let matchingIds = $derived(new Set(findMemoriesByText(cards, term).map((card) => card.id)));
   let results = $derived(
     themes.filter(
       (theme) =>
@@ -374,22 +366,25 @@
   wide={!!selected?.pending && !draft}
 >
   {#if draft}
-    <form
-      class="stack"
-      id={formId}
-      onsubmit={(e) => {
-        e.preventDefault();
-        if (!draft?.title.trim()) return;
-        void save(
-          original
-            ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-            : { action: "create", draft },
-        );
-      }}
-    >
-      {@render writing(draft)}
+    <div class="stack">
+      <form
+        class="stack"
+        id={formId}
+        onsubmit={(e) => {
+          e.preventDefault();
+          if (!draft?.title.trim()) return;
+          void save(
+            original
+              ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
+              : { action: "create", draft },
+          );
+        }}
+      >
+        {@render writing(draft)}
+      </form>
+      <!-- Enter in the source search must not submit the theme form. -->
       {@render links(draft)}
-    </form>
+    </div>
   {:else if requesting}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>

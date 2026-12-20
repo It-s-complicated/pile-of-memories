@@ -304,6 +304,7 @@ test("Escape backs out of a deletion without losing the edit and returns to Boar
   await button(page, "Delete").press("Enter");
   await expect(button(page, "Delete permanently")).toBeEnabled();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Delete")).toBeFocused();
   await expect(name).toHaveValue("Night walks");
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
@@ -364,6 +365,9 @@ test("review a merge, go back and keep one existing tag on every affected memory
   await button(page, "Board tools").click();
   await button(page, "Tags & topics").click();
   const searchTags = dialog.getByRole("searchbox", { name: "Find tags" });
+  await searchTags.fill("Walks");
+  await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Job$/i })).toHaveCount(0);
   await searchTags.fill("chestnuts");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
   await expect(dialog.getByRole("button", { name: /^Project$/i })).toBeHidden();
@@ -455,6 +459,8 @@ test("compare a proposed update, keep the current theme and reopen it from the b
   await manage(page, "Living Themes");
   const dialog = page.getByRole("dialog");
   const find = dialog.getByRole("searchbox", { name: "Find themes" });
+  await find.fill("Walks");
+  await expect(button(page, "After dark")).toHaveCount(0);
   await find.fill("chestnuts");
   await expect(button(page, "After dark")).toBeVisible();
   await expect(button(page, "On the water")).toBeHidden();
@@ -529,7 +535,10 @@ test.describe("Phone management", () => {
     await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour notes");
     const body = dialog.getByRole("textbox", { name: /Synthesis/ });
     await body.fill("A crossing at dusk.");
-    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("harbour lights");
+    const findMemory = dialog.getByRole("searchbox", { name: "Find memories" });
+    await findMemory.fill("harbour lights");
+    await findMemory.press("Enter");
+    await expect(findMemory).toBeVisible();
     await dialog.getByText("Lantern ferry", { exact: true }).tap();
     await expect(dialog).toContainText("paper lantern");
     await review(page, "Read before citing");

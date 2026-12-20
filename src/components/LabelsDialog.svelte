@@ -10,7 +10,7 @@
   import type { RemoteFormEnhanceInstance } from "$app/server";
   import type { z } from "zod";
   import { saveLabel, deleteLabel, mergeLabels } from "#lib/labels.remote.js";
-  import { sortAndFilterCards, type Card } from "#lib/card.js";
+  import { findMemoriesByText, type Card } from "#lib/card.js";
   import MemoryExcerpt from "./MemoryExcerpt.svelte";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
@@ -41,11 +41,7 @@
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
   let group = $derived(labels.filter((label) => label.kind === filter));
-  let matching = $derived(
-    term && cards
-      ? sortAndFilterCards(cards, { sort: "title-asc", kinds: [], tags: [] }, term)
-      : [],
-  );
+  let matching = $derived(cards ? findMemoriesByText(cards, term) : []);
   let matchingNames = $derived(new Set(matching.flatMap((card) => [...card.tags, ...card.topics])));
   let results = $derived(
     group.filter(
