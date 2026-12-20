@@ -135,7 +135,7 @@
       showCatalog();
       query = "";
     }
-    message = text;
+    message = message ? text + " " + message : text;
     if (!connected) void onreconnect();
   }
 

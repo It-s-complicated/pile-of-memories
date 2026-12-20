@@ -136,6 +136,7 @@
       const id = await editTheme(input);
       if (advance) {
         reviewProposals(upcoming);
+        if (queue.length) message = "Decision saved. The next proposal is ready.";
         return;
       }
       select(input.action === "delete" ? undefined : id);
@@ -387,22 +388,25 @@
   wide={!!selected?.pending && !draft}
 >
   {#if draft}
-    <form
-      class="stack"
-      id={formId}
-      onsubmit={(e) => {
-        e.preventDefault();
-        if (!draft?.title.trim()) return;
-        void save(
-          original
-            ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-            : { action: "create", draft },
-        );
-      }}
-    >
-      {@render writing(draft)}
+    <div class="stack">
+      <form
+        class="stack"
+        id={formId}
+        onsubmit={(e) => {
+          e.preventDefault();
+          if (!draft?.title.trim()) return;
+          void save(
+            original
+              ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
+              : { action: "create", draft },
+          );
+        }}
+      >
+        {@render writing(draft)}
+      </form>
+      <!-- Enter in the source search must not submit the theme form. -->
       {@render links(draft)}
-    </form>
+    </div>
   {:else if requesting}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>
