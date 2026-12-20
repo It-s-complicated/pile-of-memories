@@ -25,6 +25,7 @@
   const cardPersistence = getCardPersistence();
   const board = getBoardControls();
   let dimmed = $derived(board.canEditBoard && board.filters.matchIds?.has(id) === false);
+  let memberships = $derived(board.activeThemes.filter((theme) => theme.cardIds.includes(id)));
   let browse = $derived(cardPersistence.browse());
   let readOpen = $state(false);
   let parsedBody = $derived(parseMarkdown(data.body));
@@ -151,6 +152,15 @@
         {/if}
       </svg>
       {cardKindLabels[data.kind]}
+      {#if memberships.length}
+        <span class="theme-count" title={memberships.map((t) => t.title).join(", ")}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4m-18 5 9 4 9-4" />
+          </svg>
+          {memberships.length} {memberships.length === 1 ? "theme" : "themes"}
+        </span>
+      {/if}
     </div>
     <p class="card-meta">
       <time datetime={data.createdAt}>Created {createdDate}</time>
@@ -384,6 +394,15 @@
 
   .card-meta time {
     letter-spacing: 0.04em;
+  }
+
+  .theme-count {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-left: auto;
+    font-weight: 700;
+    color: var(--ink-strong);
   }
 
   .card-kind {

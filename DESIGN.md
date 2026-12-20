@@ -232,6 +232,10 @@ the viewport — the drawer's inner edge. It carries no interaction.
 - The floating navigation groups **Board**, **List**, **Filters** and **Themes**.
   Board tools holds archive, label and theme management, layout, export and sign-out.
   Arrange mode stays visible when dragging is enabled.
+- From 1050px wide, **List** opens a catalog at the right and keeps the remaining
+  canvas interactive in Browse mode. Expanding one row centers that card at the
+  current zoom. Card headers count active themes. A row’s linked theme names can
+  be toggled directly as filters. Narrow screens use a full-width list.
 - The minimap shows each card’s primary tag colors as hard split segments.
   Unmatched cards fade together with their minimap entries. Background cluster names
   disappear while filtering so they do not obscure the results.

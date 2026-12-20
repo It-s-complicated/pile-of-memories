@@ -9,7 +9,7 @@
   const filters = board.filters;
 </script>
 
-<div class={["control-panel navigation", { list: board.listOpen }]}>
+<div class={["control-panel navigation", { list: board.listOpen && !board.splitList }]}>
   <div class="identity">
     <div>
       <h1>Pile of Memories</h1>
@@ -29,7 +29,7 @@
   {#if filters.count}
     <div class="selection">
       <span>{[filters.search.trim(), ...filters.labels].filter(Boolean).join(" · ")}</span>
-      {#if !board.listOpen && filters.results.length}
+      {#if (!board.listOpen || board.splitList) && filters.results.length}
         <button type="button" class="tool-button" aria-label="Fit matching memories" title="Fit matching memories" onclick={board.fitResults}>Fit</button>
       {/if}
       <button type="button" class="tool-button" aria-label="Clear filters" onclick={() => filters.reset()}>Clear</button>
@@ -53,7 +53,7 @@
     width: 100%;
   }
 
-  @media (min-width: 701px) and (max-width: 1020px) {
+  @media (min-width: 701px) and (max-width: 1049px) {
     .navigation.list {
       width: 23rem;
       margin-left: var(--edge);

@@ -42,8 +42,14 @@
   {#if filters.results.length}
       <ol class="memory-list">
         {#each filters.results as card (card.id)}
+          {@const memberships = board.activeThemes.filter((theme) => theme.cardIds.includes(card.id))}
           <li>
-            <details>
+            <details
+              name={board.splitList ? "catalog" : undefined}
+              ontoggle={(event) => {
+                if (board.splitList && event.currentTarget.open) board.locateMemory(card);
+              }}
+            >
               <summary>
                 <span class="summary-layout">
                   <span class="memory-summary">
@@ -71,6 +77,15 @@
                   <div class="markdown"><MemoryMarkdown parsed={parseMarkdown(card.body)} /></div>
                 {:else}
                   <p class="empty-body">No body text.</p>
+                {/if}
+                {#if memberships.length}
+                  <div class="memberships" role="group" aria-label="Filter by linked themes">
+                    <span class="label">Filter by theme</span>
+                    {#each memberships as theme (theme.id)}
+                      <button type="button" class="tool-button" aria-pressed={filters.settings.themeIds.includes(theme.id)}
+                        onclick={() => filters.toggleTheme(theme.id)}>{theme.title}</button>
+                    {/each}
+                  </div>
                 {/if}
                 <button type="button" class="secondary-button" onclick={() => locate(card)}>
                   Locate on board
@@ -127,7 +142,7 @@
     scrollbar-gutter: stable;
     margin: 0;
     border-block-start: 1px solid var(--hairline);
-    padding: 0 0 6rem;
+    padding: 0 0 1rem;
     list-style: none;
   }
 
@@ -253,6 +268,19 @@
     background: var(--ink-tint);
   }
 
+  .memberships {
+    display: grid;
+    gap: 0.3rem;
+    border-top: 1px solid var(--hairline);
+    padding-top: 0.7rem;
+  }
+
+  .memberships button {
+    justify-content: flex-start;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
   .memory-body > button {
     justify-self: end;
   }
@@ -301,6 +329,12 @@
 
     .memory-summary > span {
       line-height: 1.5;
+    }
+  }
+
+  @media (max-width: 1049px) {
+    .memory-list {
+      padding-bottom: 6rem;
     }
   }
 

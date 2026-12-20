@@ -41,11 +41,9 @@
 </script>
 
 <main
-  class={["canvas", { list: board.listOpen }]}
-  aria-label={board.listOpen ? "Memory list" : "Memory board"}
+  class={["canvas", { list: board.listOpen && !board.splitList, split: board.splitList }]}
+  aria-label={board.splitList ? "Memory board and list" : board.listOpen ? "Memory list" : "Memory board"}
   {@attach board.syncCards}
-  bind:clientWidth={board.canvasWidth}
-  bind:clientHeight={board.canvasHeight}
 >
   {#if !board.previewingLayout}
     <BoardNavigation />
@@ -54,7 +52,12 @@
     <LayoutReview />
   {/if}
 
-  <div class="board-surface" inert={board.listOpen}>
+  <div
+    class="board-surface"
+    inert={board.listOpen && !board.splitList}
+    bind:clientWidth={board.canvasWidth}
+    bind:clientHeight={board.canvasHeight}
+  >
     <SvelteFlow
       bind:nodes={board.nodes}
       bind:viewport={board.viewport}
@@ -219,27 +222,38 @@
     opacity: 0;
   }
 
+  .canvas.split {
+    --catalog-width: clamp(24rem, 34vw, 34rem);
+  }
+
+  .split .board-surface {
+    right: var(--catalog-width);
+  }
+
+  .split .list-surface {
+    position: absolute;
+    inset: var(--edge) var(--edge) var(--edge) auto;
+    width: calc(var(--catalog-width) - var(--edge));
+    box-shadow: var(--shadow-slip);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .split :global(.capture-cluster) {
+    right: calc(var(--catalog-width) + 1.25rem);
+  }
+
   .canvas.list {
     display: grid;
-    grid-template-columns: 23rem minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    background: var(--paper);
+    padding-top: var(--edge);
     box-sizing: border-box;
-    gap: 1rem;
-    padding: var(--edge);
   }
 
   .list-surface {
     min-height: 0;
-  }
-
-  @media (max-width: 1020px) {
-    .canvas.list {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 0;
-      background: var(--paper);
-      padding: var(--edge) 0 0;
-    }
   }
 
   @media (max-width: 700px) {

@@ -28,6 +28,6 @@
   }
 
   .view-switch button {
-    flex: 1;
+    flex: auto;
   }
 </style>

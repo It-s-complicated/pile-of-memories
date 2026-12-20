@@ -329,13 +329,18 @@ choices. A memory must match every group in use. The list shows just the results
 minimap fade other cards in place. **Fit** frames the matches and **Clear** removes all filters.
 **Show on board** in a theme replaces the current selection with that theme and frames its cards.
 
+On wide screens, **List** shows the catalog alongside a browsable board. Expand a row
+to center the card at your current zoom and use its linked themes as filters. Returning
+to **Board** restores your previous Browse or Arrange mode. Narrow screens show one view
+at a time. Use **Locate on board** to switch back and focus the selected memory.
+
 Search matches literal text in titles, Markdown, tags and topics regardless of case. Switching views
 keeps the query. Reloading clears it. Sort order and filter choices stay in this browser when
 storage is available. After a merge, a former name such as “Vue” is still searchable wherever
 it appears in the text or remaining labels. The board keeps no aliases for removed labels.
 
 Use **New memory** (+) in either view. Save returns to the view you were using. Captures do not
-inherit active filters or theme memberships. Returning from List reveals the latest capture
+inherit active filters or theme memberships. The board reveals the latest capture when visible,
 unless you explicitly located another memory or framed a set of results.
 
 ## Authentication

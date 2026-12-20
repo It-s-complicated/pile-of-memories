@@ -2,6 +2,7 @@ import { createContext, tick, untrack } from "svelte";
 import { useLiveQuery } from "@tanstack/svelte-db";
 import type { FitViewOptions, Viewport } from "@xyflow/svelte";
 import { prefersReducedMotion } from "svelte/motion";
+import { MediaQuery } from "svelte/reactivity";
 import type { RemoteFormEnhanceInstance } from "$app/server";
 import { page } from "$app/state";
 import * as z from "zod";
@@ -86,6 +87,7 @@ export type BoardControls = {
   openList(): void;
   closeList(): void;
   readonly listOpen: boolean;
+  readonly splitList: boolean;
   readonly activeCards: Card[];
   readonly filters: MemoryFilters;
   fitResults(): void;
@@ -117,12 +119,13 @@ export class BoardState implements BoardControls {
   };
   highlight = (theme: Theme) => {
     this.themesOpen = false;
-    this.listOpen = false;
+    if (!this.splitList) this.closeList();
     this.filters.reset(theme);
     this.fitResults();
   };
   fitResults = () => {
-    if (this.listOpen || !this.filters.results.length || this.previewingLayout) return;
+    if ((this.listOpen && !this.splitList) || !this.filters.results.length || this.previewingLayout)
+      return;
     this.#revealId = undefined;
     void this.viewportController?.fit({
       nodes: this.filters.results.map(({ id }) => ({ id })),
@@ -163,7 +166,11 @@ export class BoardState implements BoardControls {
   #revealId = $state<string>();
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  browseMode = $state(initialBrowseMode());
+  listOpen = $state(false);
+  #wide = new MediaQuery("min-width: 1050px");
+  #preferBrowse = $state(initialBrowseMode());
+  splitList = $derived(this.listOpen && this.#wide.current);
+  browseMode = $derived(this.splitList || this.#preferBrowse);
   cacheWarning = $state("");
   reconnecting = $state(false);
   vocabulary = $derived(this.labelsQuery.current ?? []);
@@ -207,7 +214,6 @@ export class BoardState implements BoardControls {
   memorySaved = $state(false);
   persistenceError = $state("");
   archiveOpen = $state(false);
-  listOpen = $state(false);
   labelsOpen = $state(false);
   explorationSeedId = $state<string | null>(null);
   captureDraft = $state.raw<IdeaDraft>();
@@ -311,9 +317,9 @@ export class BoardState implements BoardControls {
   }
 
   toggleBrowseMode = (): void => {
-    this.browseMode = !this.browseMode;
+    this.#preferBrowse = !this.#preferBrowse;
     try {
-      localStorage.setItem(MODE_STORAGE_KEY, this.browseMode ? "browse" : "arrange");
+      localStorage.setItem(MODE_STORAGE_KEY, this.#preferBrowse ? "browse" : "arrange");
     } catch {
       // The mode still works for this visit.
     }
@@ -450,7 +456,7 @@ export class BoardState implements BoardControls {
   locateMemory = (card: Card): void => {
     // An explicit choice takes priority over a save waiting for the list to close.
     this.#revealId = undefined;
-    this.listOpen = false;
+    if (!this.splitList) this.closeList();
     this.focusCard(card.id);
   };
 
@@ -522,7 +528,7 @@ export class BoardState implements BoardControls {
       this.captureSaving ||
       this.captureOpen ||
       this.explorationSeedId ||
-      this.listOpen ||
+      (this.listOpen && !this.splitList) ||
       this.archiveOpen ||
       this.labelsOpen ||
       this.themesOpen ||
