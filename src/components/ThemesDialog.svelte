@@ -60,6 +60,7 @@
   );
   let message = $state("");
   let failure = $state("");
+  let previewing = $state(false);
   let busy = $derived(!!editTheme.pending || !!reviewThemes.pending);
   let suggestion = $derived(
     selected?.pending ?? (selected?.status === "proposed" ? selected : null),
@@ -89,6 +90,7 @@
   }
 
   function edit(theme?: Theme) {
+    previewing = false;
     original = theme;
     const source = theme?.pending ?? theme;
     draft = source
@@ -118,6 +120,7 @@
       select(input.action === "delete" ? undefined : id);
       if (input.action === "delete") message = "Theme deleted. Its memories were kept.";
     } catch (e) {
+      previewing = false;
       failure = getErrorMessage(e);
     }
   }
@@ -356,23 +359,26 @@
   wide={!!draft || !!selected?.pending}
 >
   {#if draft}
-    <LivePreview>
-      <form
-        class="stack"
-        id={formId}
-        onsubmit={(e) => {
-          e.preventDefault();
-          if (!draft?.title.trim()) return;
-          void save(
-            original
-              ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-              : { action: "create", draft },
-          );
-        }}
-      >
-        {@render writing(draft)}
+    <LivePreview bind:reading={previewing}>
+      <div class="stack">
+        <form
+          class="stack"
+          id={formId}
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (!draft?.title.trim()) return;
+            void save(
+              original
+                ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
+                : { action: "create", draft },
+            );
+          }}
+        >
+          {@render writing(draft)}
+        </form>
+        <!-- Enter in the source search must not submit the theme form. -->
         {@render links(draft)}
-      </form>
+      </div>
       {#snippet preview()}
         {#if draft}
           {@render reading(draft, accepting ? "Proposed reading" : "Draft")}

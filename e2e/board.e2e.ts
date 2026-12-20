@@ -304,6 +304,7 @@ test("Escape backs out of a deletion without losing the edit and returns to Boar
   await button(page, "Delete").press("Enter");
   await expect(button(page, "Delete permanently")).toBeEnabled();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Delete")).toBeFocused();
   await expect(name).toHaveValue("Night walks");
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
@@ -477,8 +478,10 @@ test.describe("Phone management", () => {
       button(page, "Cancel"),
       button(page, "Save changes"),
     );
+    await button(page, "Preview").tap();
     await button(page, "Save changes").tap();
     await expect(dialog.getByRole("alert")).toContainText("already exists");
+    await expect(name).toBeVisible();
     await expect(description).toHaveValue("Hand-drawn maps and plans.");
     await name.fill("Drawings");
     await expect(dialog.getByRole("alert")).toBeHidden();
@@ -508,7 +511,10 @@ test.describe("Phone management", () => {
     await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour notes");
     const body = dialog.getByRole("textbox", { name: /Synthesis/ });
     await body.fill("A crossing at dusk.");
-    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("ferry");
+    const findMemory = dialog.getByRole("searchbox", { name: "Find memories" });
+    await findMemory.fill("ferry");
+    await findMemory.press("Enter");
+    await expect(findMemory).toBeVisible();
     await button(page, "Cite Lantern ferry").tap();
     await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
     await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);
@@ -517,10 +523,10 @@ test.describe("Phone management", () => {
     const preview = dialog.getByRole("region", { name: "Live preview" });
     await expect(preview).toContainText("A crossing at dusk.");
     await expect(preview.getByRole("link", { name: "Lantern ferry" })).toHaveCount(2);
-    await button(page, "Edit fields").tap();
     await context.setOffline(true);
     await button(page, "Save theme").tap();
     await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(body).toBeVisible();
     await expect(body).toHaveValue(/Lantern ferry/);
     await context.setOffline(false);
     await button(page, "Save theme").tap();

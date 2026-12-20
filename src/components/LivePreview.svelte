@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  let { children, preview }: { children: Snippet; preview: Snippet } = $props();
-  let reading = $state(false);
+  let {
+    children,
+    preview,
+    reading = $bindable(false),
+  }: { children: Snippet; preview: Snippet; reading?: boolean } = $props();
 </script>
 
 <div class={["pair", { reading }]}>

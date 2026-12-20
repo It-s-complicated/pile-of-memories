@@ -55,6 +55,7 @@
   let name = $derived(labelForm.fields.name.value()?.trim());
   let kind = $derived(labelForm.fields.kind.value() ?? filter);
   let failure = $state("");
+  let previewing = $state(false);
   let message = $state("");
   let busy = $derived(labelForm.pending > 0 || deleteLabel.pending > 0 || mergeLabels.pending > 0);
   let available = $derived(ready && !loadError && !busy && !removed);
@@ -105,6 +106,7 @@
   }
 
   function edit(label?: ManagedLabel) {
+    previewing = false;
     editingId = label?.id;
     labelForm.fields.set({
       id: label?.id,
@@ -129,6 +131,7 @@
     failure = "";
     try {
       if (!(await form.submit().updates())) {
+        previewing = false;
         failure =
           form.fields
             .allIssues()
@@ -139,6 +142,7 @@
       filter = form.result?.kind ?? kind;
       finish(form.result ? `Saved “${form.result.name}”.` : "Label saved.");
     } catch (caught) {
+      previewing = false;
       failure = getErrorMessage(caught, "Could not save. Please try again.");
     }
   }
@@ -408,7 +412,7 @@
       </LivePreview>
     {/if}
   {:else}
-    <LivePreview>
+    <LivePreview bind:reading={previewing}>
       {@render editor()}
       {#snippet preview()}
         <div class="stack">
