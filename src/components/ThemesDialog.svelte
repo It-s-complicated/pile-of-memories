@@ -106,8 +106,7 @@
 
 <dialog
   bind:this={dialog}
-  class="memory-dialog themes"
-  class:wide={!!selected?.pending && !draft}
+  class={["memory-dialog themes", { wide: !!selected?.pending && !draft }]}
   aria-label="Living Themes"
   {onclose}
   {@attach showModal}
@@ -186,10 +185,11 @@
       {@const stale = suggestion && !validProposalSources(suggestion, byId)}
       {@const target = { id: theme.id, updatedAt: theme.updatedAt }}
       <div class="row">
-        <button type="button" class="secondary-button" onclick={() => select()}>All themes</button>
+        <button type="button" class="tool-button" onclick={() => select()}>All themes</button>
         {#if theme.status === "active" && theme.cardIds.length}
-          <button type="button" class="secondary-button" onclick={() => onhighlight(theme)}
-            >Highlight on board</button
+          <button type="button" class="secondary-button" aria-label="Show only this theme on board"
+            title="Replace filters and show this theme on the board" onclick={() => onhighlight(theme)}
+            >Show on board</button
           >
         {/if}
       </div>
@@ -393,6 +393,9 @@
   }
   .body {
     line-height: 1.6;
+  }
+  .body :global(a) {
+    color: var(--theme-ink);
   }
   .body :global(pre) {
     overflow: auto;

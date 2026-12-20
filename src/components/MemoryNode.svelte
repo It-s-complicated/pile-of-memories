@@ -17,6 +17,7 @@
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor, type MemoryNode } from "#lib/scene.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import ThemeLabel from "./ThemeLabel.svelte";
   import CardThemes from "./CardThemes.svelte";
   import RelatedMemories from "./RelatedMemories.svelte";
   import TagEditor from "./TagEditor.svelte";
@@ -24,6 +25,7 @@
   let { id, data }: NodeProps<MemoryNode> = $props();
   const cardPersistence = getCardPersistence();
   const board = getBoardControls();
+  let dimmed = $derived(board.canEditBoard && board.filters.matchIds?.has(id) === false);
   let browse = $derived(cardPersistence.browse());
   let readOpen = $state(false);
   let parsedBody = $derived(parseMarkdown(data.body));
@@ -132,7 +134,9 @@
 </script>
 
 <article
-  class={["memory-card", { browsing: browse }]}
+  id={`board-memory-${id}`}
+  tabindex="-1"
+  class={["memory-card", { browsing: browse, dimmed }]}
   aria-label={`${cardKindLabels[data.kind]}: ${data.title || "Untitled memory"}`}
 >
   <header>
@@ -148,6 +152,7 @@
         {/if}
       </svg>
       {cardKindLabels[data.kind]}
+      <ThemeLabel cardId={id} />
     </div>
     <p class="card-meta">
       <time datetime={data.createdAt}>Created {createdDate}</time>
@@ -324,6 +329,11 @@
     background: var(--paper);
     box-shadow: var(--shadow-slip);
     cursor: grab;
+    overflow-wrap: anywhere;
+  }
+
+  .memory-card.dimmed:not(:focus-within) {
+    opacity: 0.18;
   }
 
   .browsing .markdown {
@@ -342,6 +352,7 @@
     touch-action: none;
   }
 
+  .memory-card:focus-visible,
   .read-card:focus-visible {
     outline: 2px solid var(--theme-ink);
     outline-offset: 3px;
@@ -377,8 +388,14 @@
     letter-spacing: 0.04em;
   }
 
+  .card-kind > svg {
+    flex: none;
+  }
+
   .card-kind {
     grid-column: 1 / -1;
+    min-width: 0;
+    white-space: nowrap;
     display: flex;
     align-items: center;
     gap: 0.4rem;

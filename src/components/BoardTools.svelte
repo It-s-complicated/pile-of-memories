@@ -18,33 +18,25 @@
   }
 </script>
 
-<div class="board-tools">
-  <button
-    type="button"
-    class="chip-button board-tools-trigger"
-    popovertarget={popoverId}
-  >
-    Board tools
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  </button>
-  {#if board.highlighted}
-    <button class="chip-button clear-theme" type="button" onclick={board.clearHighlight}>Clear highlight · {board.highlighted.title}</button>
-  {:else if !board.browseMode}<span class="board-mode">Arrange mode</span>{/if}
-</div>
+<button
+  type="button"
+  class="tool-button board-tools-trigger"
+  popovertarget={popoverId}
+  aria-label="Board tools"
+  title="Board tools"
+>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <circle cx="5" cy="12" r="1.8" />
+    <circle cx="12" cy="12" r="1.8" />
+    <circle cx="19" cy="12" r="1.8" />
+  </svg>
+</button>
 
-<div id={popoverId} class="board-tools-popover" popover="auto" role="group" aria-label="Board tools" bind:this={popover}>
+<div id={popoverId} class="control-panel board-tools-popover" popover="auto" role="group" aria-label="Board tools" bind:this={popover}>
   <div class="board-tool-group">
     <button
       type="button"
-      class="board-tool"
-      onclick={() => select(board.openList)}
-      disabled={!board.canOpenMemories}
-    >Memory list</button>
-    <button
-      type="button"
-      class="board-tool"
+      class="tool-button board-tool"
       onclick={() => select(board.openArchive)}
       disabled={!board.canOpenMemories}
     >
@@ -53,36 +45,38 @@
     </button>
     <button
       type="button"
-      class="board-tool"
+      class="tool-button board-tool"
       onclick={() => select(board.openLabels)}
       disabled={!board.canEditBoard}
     >Tags & topics</button>
-    <button type="button" class="board-tool" onclick={() => select(board.openThemes)} disabled={!board.canOpenMemories}>Living Themes</button>
+    <button type="button" class="tool-button board-tool" onclick={() => select(board.openThemes)} disabled={!board.canOpenMemories}>Living Themes</button>
   </div>
+  {#if !board.listOpen}
+    <div class="board-tool-group">
+      <button
+        type="button"
+        class="tool-button board-tool"
+        aria-pressed={!board.browseMode}
+        title="Arrange: drag cards to move them. Turn off to browse and pan over cards."
+        onclick={() => select(board.toggleBrowseMode)}
+        disabled={!board.canEditBoard}
+      >
+        <span>Arrange mode</span>
+        <span class="tool-state">{board.browseMode ? "Off" : "On"}</span>
+      </button>
+      <button
+        type="button"
+        class="tool-button board-tool"
+        onclick={() => select(board.previewLayout)}
+        disabled={!board.canReorganize}
+      >Reorganize</button>
+    </div>
+  {/if}
   <div class="board-tool-group">
+    <a class="tool-button board-tool" href="/export" download data-sveltekit-reload onclick={closePopover}>Export memories</a>
     <button
       type="button"
-      class="board-tool"
-      aria-pressed={!board.browseMode}
-      title="Arrange: drag cards to move them. Turn off to browse and pan over cards."
-      onclick={() => select(board.toggleBrowseMode)}
-      disabled={!board.canEditBoard}
-    >
-      <span>Arrange mode</span>
-      <span class="tool-state">{board.browseMode ? "Off" : "On"}</span>
-    </button>
-    <button
-      type="button"
-      class="board-tool"
-      onclick={() => select(board.previewLayout)}
-      disabled={!board.canReorganize}
-    >Reorganize</button>
-  </div>
-  <div class="board-tool-group">
-    <a class="board-tool" href="/export" download data-sveltekit-reload onclick={closePopover}>Export memories</a>
-    <button
-      type="button"
-      class="board-tool"
+      class="tool-button board-tool"
       onclick={() => select(account.signOut)}
       disabled={account.signingOut}
     >{account.signingOut ? "Closing…" : "Sign out"}</button>
@@ -90,50 +84,41 @@
 </div>
 
 <style>
-  .board-tools {
-    position: absolute;
-    z-index: 6;
-    top: 4.3rem;
-    left: 1rem;
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-  }
-
-  .clear-theme {
-    max-width: min(46vw, 22rem);
-    min-height: 44px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    background: var(--paper);
-  }
-
   .board-tools-trigger {
-    min-height: 44px;
-    gap: 0.5rem;
-  }
-
-  .board-mode {
-    font-family: var(--font-label);
-    font-size: 0.68rem;
-    color: var(--muted);
+    width: var(--control-size);
+    flex-shrink: 0;
+    padding: 0;
+    anchor-name: --board-tools;
   }
 
   .board-tools-popover {
     position: fixed;
-    inset: calc(4.3rem + 44px + 0.4rem) auto auto 1rem;
-    box-sizing: border-box;
+    inset: 4.5rem auto auto var(--edge);
     width: min(16rem, calc(100vw - 2rem));
-    max-height: calc(100dvh - 8.5rem);
+    max-height: calc(100dvh - 5.5rem);
     overflow-y: auto;
     margin: 0;
-    border: 1px solid var(--hairline);
-    border-radius: 3px;
     padding: 0.35rem;
-    color: var(--text);
-    background: var(--paper);
-    box-shadow: var(--shadow-slip);
+  }
+
+  @supports (position-area: bottom) {
+    .board-tools-popover {
+      position-anchor: --board-tools;
+      position-area: bottom span-right;
+      position-try-fallbacks: flip-inline, flip-block;
+      inset: auto;
+      margin-top: 0.4rem;
+      justify-self: start;
+    }
+  }
+
+  @media (max-height: 480px) {
+    .board-tools-popover {
+      position-area: none;
+      inset: 0 auto 0 var(--edge);
+      margin: auto;
+      max-height: calc(100dvh - 1rem);
+    }
   }
 
   .board-tool-group {
@@ -147,45 +132,14 @@
   }
 
   .board-tool {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    box-sizing: border-box;
     min-height: 44px;
-    gap: 1rem;
-    border: 0;
-    border-radius: 2px;
-    padding: 0.55rem 0.65rem;
-    font-size: 0.86rem;
     text-align: left;
-    text-decoration: none;
-    color: var(--text);
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .board-tool:hover:not(:disabled) {
-    background: var(--ink-tint);
-  }
-
-  .board-tool:disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
   }
 
   .tool-state {
     font-family: var(--font-label);
-    font-size: 0.68rem;
+    font-size: 0.8rem;
     color: var(--muted);
-  }
-
-  .board-tool[aria-pressed="true"] .tool-state {
-    color: var(--theme-ink);
-  }
-
-  .board-tools-trigger:focus-visible,
-  .board-tool:focus-visible {
-    outline: 2px solid var(--theme-ink);
-    outline-offset: 3px;
   }
 </style>

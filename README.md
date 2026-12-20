@@ -30,7 +30,7 @@ Choose **Reorganize** manually to preview a new arrangement for the board.
 
 ## Export
 
-Open **Board tools** below the board title and choose **Export memories** to download a versioned JSON file of all
+Open **Board tools** next to the board title and choose **Export memories** to download a versioned JSON file of all
 saved memories, including archived ones, Markdown bodies, IDs, canvas positions, timestamps,
 Markdown links, and assigned tags/topics. The complete vocabulary includes IDs, types and
 enrichment descriptions, even for unused labels. `pendingMemories` contains committed captures
@@ -321,10 +321,26 @@ Deleting a label requires confirmation and removes only its assignments, never t
 same type. Confirming removes the source definitions and gives each affected card one copy of the
 target, including archived cards. Label changes refresh both labels and card snapshots after commit.
 
-Use **Memory list** to search active cards by title, Markdown, tag or topic alongside the saved
-filters. Search matches literal text regardless of case and clears when the list closes. After a
-merge, a former name such as “Vue” is still searchable wherever it appears in the card text or
-remaining labels. The board keeps no aliases for removed labels.
+## Finding memories
+
+**Board** and **List** share the same search and filters. Use **Filters** for card types, tags and
+topics. **Themes** filters by active Living Themes. Multiple choices in one group match any of those
+choices. A memory must match every group in use. The list shows just the results. The board and
+minimap fade other cards in place. **Fit** frames the matches and **Clear** removes all filters.
+**Show on board** in a theme replaces the current selection with that theme and frames its cards.
+
+The floating controls stay beside the + button at the bottom of both views. Look for a
+bookmark beside a theme name on a memory. If it belongs to more than one, the number
+shows how many others are linked. A matching theme takes priority when filtering.
+
+Search matches literal text in titles, Markdown, tags and topics regardless of case. Switching views
+keeps the query. Reloading clears it. Sort order and filter choices stay in this browser when
+storage is available. After a merge, a former name such as “Vue” is still searchable wherever
+it appears in the text or remaining labels. The board keeps no aliases for removed labels.
+
+Use **New memory** (+) in either view. Save returns to the view you were using. Captures do not
+inherit active filters or theme memberships. Returning from List reveals the latest capture
+unless you explicitly located another memory or framed a set of results.
 
 ## Authentication
 

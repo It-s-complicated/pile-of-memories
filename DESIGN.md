@@ -11,7 +11,25 @@ colors:
   hairline: "color-mix(in oklch, var(--theme-ink) 20%, var(--paper))"
   ink-tint: "color-mix(in oklch, var(--theme-ink) 9%, var(--paper))"
   danger: "#a04032"
+  field: "#ffffff"
+  overlay: "rgb(23 24 26 / 45%)"
 typography:
+  section:
+    fontFamily: "'Archivo Variable', ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.25rem"
+    fontWeight: 600
+  control:
+    fontFamily: "'Archivo Variable', ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.9rem"
+    fontWeight: 550
+  status:
+    fontFamily: "'Cutive Mono', ui-monospace, monospace"
+    fontSize: "0.8rem"
+    fontWeight: 400
+  list-label:
+    fontFamily: "'Cutive Mono', ui-monospace, monospace"
+    fontSize: "0.72rem"
+    fontWeight: 400
   title:
     fontFamily: "'Archivo Variable', ui-sans-serif, system-ui, sans-serif"
     fontSize: "1.05rem"
@@ -47,20 +65,20 @@ components:
     backgroundColor: "{colors.theme-ink}"
     textColor: "{colors.paper}"
     rounded: "{rounded.card}"
-    padding: "0.55rem 0.85rem"
+    padding: "0.5rem 0.85rem"
   button-primary-hover:
     backgroundColor: "{colors.ink-strong}"
     textColor: "{colors.paper}"
   button-secondary:
     backgroundColor: "transparent"
-    textColor: "{colors.theme-ink}"
+    textColor: "{colors.ink-strong}"
     rounded: "{rounded.card}"
-    padding: "0.55rem 0.85rem"
+    padding: "0.5rem 0.85rem"
   button-danger:
     backgroundColor: "transparent"
     textColor: "{colors.danger}"
     rounded: "{rounded.card}"
-    padding: "0.55rem 0.85rem"
+    padding: "0.5rem 0.85rem"
   fab-capture:
     backgroundColor: "{colors.theme-ink}"
     textColor: "{colors.paper}"
@@ -68,9 +86,9 @@ components:
     size: "3.5rem"
   chip-action:
     backgroundColor: "{colors.paper}"
-    textColor: "{colors.text}"
+    textColor: "{colors.ink-strong}"
     rounded: "{rounded.card}"
-    padding: "0.45rem 0.7rem"
+    padding: "0.5rem 0.85rem"
   specimen-slip:
     backgroundColor: "{colors.paper}"
     textColor: "{colors.text}"
@@ -91,12 +109,12 @@ components:
     backgroundColor: "#ffffff"
     textColor: "{colors.text}"
     rounded: "{rounded.card}"
-    padding: "0.65rem"
+    padding: "0.6rem"
   input-list-sort:
-    backgroundColor: "{colors.paper}"
+    backgroundColor: "#ffffff"
     textColor: "{colors.text}"
     rounded: "{rounded.card}"
-    padding: "0.65rem"
+    padding: "0.6rem"
 ---
 
 # Design System: Pile of Memories
@@ -122,11 +140,11 @@ mode cave, anything that slows capture.
 - Typed mono labels carry metadata; a grotesque carries reading text.
 
 Implementation sources: `src/styles.css` owns the global palette and shared
-button/dialog primitives and Svelte Flow vendor overrides; `src/App.svelte` owns
-the canvas frame, drawer plate, and empty state. `BoardTools.svelte`, `CaptureButton.svelte`,
+button/dialog primitives and Svelte Flow vendor overrides. `src/App.svelte` owns
+the canvas frame and empty state. `BoardNavigation.svelte` groups view and filter controls. `BoardTools.svelte`, `CaptureButton.svelte`,
 `LayoutReview.svelte`, `BoardNotice.svelte`, and `ArchiveDialog.svelte` own their
 scoped control and dialog styles;
-`src/components/MemoryNode.svelte`, `TagEditor.svelte`, and `MemoryListDialog.svelte`
+`src/components/MemoryNode.svelte`, `TagEditor.svelte`, and `MemoryList.svelte`
 own scoped component styles; `src/routes/+page.svelte` owns the access screen;
 `src/lib/scene.ts` owns tag colors. Frontmatter records observed values, not a
 new CSS token API. CSS custom properties in color values remain live dependencies;
@@ -161,7 +179,7 @@ Restrained: archival paper neutrals plus one theme ink, everything derived.
 - **Cabinet Red** (`--danger`): permanent deletion and error feedback, including
   alert text and alert borders. Never decoration.
 - **Field White**: literal white used by capture/edit fields and the tag entry
-  control; the list sort select uses Paper instead.
+  control, including the list sort select.
 
 ### Tag colors
 
@@ -200,13 +218,15 @@ modern grotesque.
 
 ### Hierarchy
 
-- **Title:** slip and memory read/edit headings use the frontmatter title role.
-  Capture and list headings retain the browser's h2 size with weight 600 and
-  −0.01em tracking; there is no global heading size or line-height reset.
+- **Section headings** use Archivo at 1.25rem and weight 600 in capture, theme
+  selection and list headers. Narrow list headers use the title size.
+- **Titles** on slips and memory headings use the 1.05rem title role.
+- **Controls** use Archivo at 0.9rem. Compact controls use the body size.
+  Status counts use 0.8rem mono and list metadata uses 0.72rem mono.
 - **Body:** compact Markdown in cards and the list uses the body role; list
   prose is capped at 75ch. The read dialog uses the larger reading role.
 - **Label** (400, 0.64–0.68rem, +0.08–0.18em, uppercase, Cutive Mono): all
-  metadata — dates, card kind, field labels, tags, chip buttons, status text.
+  metadata — dates, card kind, field labels, tags, catalog references, counts.
   Dates and status copy preserve sentence case; uppercase applies to labels.
 - **Access heading** (Archivo, 700, `clamp(1.8rem, 7vw, 2.8rem)`,
   line-height 1, −0.03em): the owner access screen only. Supporting text is
@@ -230,26 +250,19 @@ The canvas owns the viewport edge to edge (`100dvh`). Chrome is floating:
 A fixed hairline frame (1px, 42% ink, inset 0.6rem, radius 4px) runs around
 the viewport — the drawer's inner edge. It carries no interaction.
 
-- **Top-left:** the drawer plate — a small paper plaque (hairline, slip
-  shadow) holding "PILE OF MEMORIES" in tracked mono with a count line
-  (`n memories · n archived`). Non-interactive.
-- **Bottom-left:** the drawer index (minimap, 220×160; 8.5×6.5rem under
-  520px). Each card renders its primary tag colors as hard split segments via
-  the MiniMap `nodeComponent`, framed by a 35% ink stroke.
-- **Top-right:** zoom/fit controls.
-- **Bottom-right:** the round inked capture FAB stands alone, inset at least
-  1.25rem from the viewport edges and respecting device safe areas.
-- **Below the drawer plate:** one quiet Board tools button opens a native,
-  dismissible popover. Memory list, Archive, and Tags & topics form one group;
-  Arrange mode and Reorganize form another; Export memories and Sign out
-  form the last. A muted Arrange mode label remains beside the closed trigger
-  while card dragging is enabled.
-- **During reorganization:** Cancel and an inked Apply layout action appear
-  at bottom-center. At 520px and below, they sit above the minimap and capture
-  button. Other board actions are disabled until the preview is resolved.
-- **Top-center:** a rectangular status notice, only when there is something to
-  say. At 900px and below, notices sit below the top-left controls, wrap within
-  the viewport, and leave the drawer plate readable.
+- The floating navigation groups **Board**, **List**, **Filters** and **Themes**.
+  Board tools holds archive, label and theme management, layout, export and sign-out.
+  Arrange mode stays visible when dragging is enabled.
+- The bottom dock puts the view switch, filters and themes next to capture. On phones
+  each control stacks its icon and name in a single touch target. List rows stop above
+  the dock. A bookmark on a memory shows a linked theme and counts any others.
+- The minimap shows each card’s primary tag colors as hard split segments.
+  Unmatched cards fade together with their minimap entries. Background cluster names
+  disappear while filtering so they do not obscure the results.
+- Zoom and fit controls sit at the top right. Capture remains available in either view.
+- During layout preview only Cancel and Apply layout replace normal board actions.
+- Notices use a paper surface and stay clear of capture. Dismissible cache warnings
+  let the owner regain space on a small screen.
 
 The app reopens at the exact spot the owner left: the world-space center and
 zoom are persisted to localStorage on `moveend` (Zod-validated on read), so
@@ -259,13 +272,9 @@ first visit. Zoom ranges from 0.1 to 1.5. The minimap and explicit fit control
 carry whole-board orientation.
 
 Dialogs are centered catalog cards, `min(34rem, calc(100vw - 2rem))`, on a
-dimmed sheet. The memory list expands to 68rem and viewport height minus 2rem;
-at 640px and below it becomes an edge-to-edge, square-cornered sheet with
-single-column controls and summaries. At 520px and below regular dialog
-insets reduce from 1.25rem to 1rem and the minimap shrinks to 8.5×6.5rem.
-
-Spacing is compact and component-specific, not a strict mathematical scale.
-The frontmatter names recurring observed gaps and insets; preserve their roles.
+dimmed sheet. On phones capture opens as a bottom sheet with a focused 1rem
+text field and 48px actions above the keyboard. Regular dialog insets reduce to
+1rem on small screens.
 
 The owner access screen centers a Paper slip on Sheet with the same fixed
 hairline frame. Its slip is capped at 28rem with 2.25rem padding; at 520px and
@@ -296,24 +305,16 @@ square corners and no outer border.
 
 ### Buttons
 
-- **Shape:** near-square (3px); the FAB alone is round (3.5rem, ink).
-- **Primary:** Archive Ink fill, Paper text (0.55rem 0.85rem); hover darkens
-  to Ink Strong.
-- **Secondary:** transparent, ink text and hairline border; hover Ink Tint wash.
-- **Danger:** transparent, Cabinet Red text and border; hover 8% red wash.
-- **Board tools:** the trigger is a paper chip with a small line chevron,
-  hairline, shadow-slip, and Cutive Mono uppercase. Popover actions use
-  Archivo body type, transparent fills, and Ink Tint hover washes; hairlines
-  separate groups. Every trigger and popover action is at least 44px tall.
-- **Selected mode:** Arrange mode is a pressed-state popover button with
-  explicit On/Off text. Its selected state uses Archive Ink for the state
-  text, with a muted mode reminder outside the popover. Coarse pointers also
-  give chips and dialog buttons a 44px minimum height.
-- **Disabled:** action buttons use opacity 0.5 and a not-allowed cursor;
-  hover fills apply only while enabled. Native focus remains on dialog
-  action buttons; custom ink outlines exist on the capture FAB, Board tools
-  controls, fields, list controls, and card/read targets. Do not remove
-  visible focus.
+Use native buttons with the shared classes in `src/styles.css`. The round 56px
+capture button is the only circular control. All other actions use 3px corners.
+
+- `.card-button` is the primary action, with Paper on Archive Ink.
+- `.secondary-button` has an ink outline and a transparent fill.
+- `.tool-button` is quiet. Selected tools use a tint and an outline, with the
+  pressed state exposed to assistive technology. `.chip-button` adds a paper surface.
+- `.danger-button` uses red text and an outline for permanent deletion.
+- Keyboard focus uses an ink outline. Disabled actions dim and do not react to hover.
+  Controls are at least 40px tall, increasing to 44px on small screens and touch devices.
 
 ### Cards / Slips
 
@@ -337,28 +338,24 @@ square corners and no outer border.
   uppercase, with the same label padding and corners.
 - **Editor:** removable selected tags retain those color roles with tighter
   padding (0.15rem 0.3rem 0.15rem 0.45rem), a native datalist input, and Add.
-- **List:** tags use 0.25rem 0.4rem padding and 0.65rem mono type.
+- **List** tags use 0.25rem 0.4rem padding and the 0.72rem mono list label size.
 
 ### Inputs / Fields
 
-- **Style:** white ground, hairline border, 3px, 0.65rem padding.
-- **Focus:** 2px outline at 55% ink, offset 1px.
+- Use white fields, a visible ink border, 3px corners and 0.6rem padding.
+- Focus uses a 2px ink outline, offset 1px.
 - Field labels are typed uppercase mono above the control.
 
 ### Navigation
 
-The canvas and the drawer index (minimap) are the navigation. The minimap is
-click-to-center; each node shows all of its primary tag colors as hard
-vertical segments. Memory list in Board tools opens a sortable/filterable
-catalog dialog with Locate on board actions. Arrange mode is a pressed-state
-button in the same popover. The popover supports native keyboard focus,
-Escape, and outside-click dismissal; choosing an action closes it. There are
-no persistent navigation bars or breadcrumbs.
+View buttons share a pressed state. Switching views preserves the viewport, query
+and filters. **Fit** frames matching cards on request. **Locate on board** centers one
+memory at the current zoom. The native popovers support Escape and outside dismissal.
+On a small screen the filter choices open in a sheet with a single scrolling region.
 
 ### Dialogs
 
-Centered catalog cards (4px, shadow-dialog) with a typed kicker (`CAPTURE`,
-`EXPLORE`, `EDIT MEMORY`), Archivo heading, and a sticky footer of right-aligned
+Centered catalog cards (4px, shadow-dialog) with a typed kicker (`EXPLORE`, `EDIT MEMORY`), Archivo heading, and a sticky footer of right-aligned
 buttons held above a hairline rule, so actions stay visible when the form scrolls.
 Save closes capture with a brief “Memory saved” status, without a review step or processing badge.
 Selected tags in the tag editor carry the same
@@ -368,11 +365,9 @@ prefers-reduced-motion.
 
 ### Memory list
 
-A wide catalog with native sort/select and checkbox filters above
-hairline-separated expandable rows. Titles and dates sit opposite right-aligned
-tag labels; hover/open summaries receive Ink Tint. Expanded bodies use the
-compact body role and a right-aligned Locate on board action. On mobile the
-summary stacks, tags align left, and the list occupies the viewport.
+A searchable catalog with native sorting and expandable, hairline-separated rows.
+Narrow summaries stack titles and tags. Expanded bodies keep **Locate on board**
+within reach. Only the results scroll.
 
 ### Owner access
 
