@@ -132,6 +132,38 @@ failure. Only attach fictional data to reviews.
 - For sharing changes, also try the installed app from the [Android Share sheet](#receive-shared-text-and-links)
   with fictional text and a link. The automated test starts at the incoming URL.
 
+#### Explore the board with Bombadil
+
+On Linux (x64 or arm64) or Apple silicon, install Playwright's Chromium as above. Run
+`pnpm exec vp run test:bombadil` for 30 seconds of generated interactions on a fresh mock
+board. The command starts its own loopback server and signs in through the mock. The
+[specification](e2e/board.bombadil.ts) varies viewport size, clicks, text, Backspace and
+Escape while switching views, filtering, combining themes and creating memories.
+One generated Save clicks the enabled button and waits for the editor to close so the
+runner cannot pause halfway through browser history traversal. The Playwright suite
+separately exercises Escape, network failures and retries during a save.
+
+The run stops on a broken rule, such as a view button disagreeing with the page, a clipped
+dock, a missing theme member or an enabled Save on a blank draft. The final table counts
+observed states, so several rows can describe the same moment. **Incomplete exploration**
+means a required interaction was missed. Check the trace for a stuck screen or an outdated
+control name. Keep the scripted browser checks in CI for predictable coverage.
+
+Each run prints the path to its trace under `.data/bombadil-*/`. Use the same port and
+browser for [best-effort replay](https://antithesishq.github.io/bombadil/browser/5.1.1-bombadil-browser-test.html).
+For example, replace the path below with the one from your run.
+
+```sh
+pnpm exec bombadil trace .data/bombadil-EXAMPLE/board.bin --state 10..20
+BOMBADIL_REPLAY=.data/bombadil-EXAMPLE/board.bin pnpm exec vp run test:bombadil
+```
+
+By default traces contain actions and state without screenshots. To record frames, set
+`BOMBADIL_SHELL` to the path of the [Chrome Headless Shell](https://antithesishq.github.io/bombadil/browser/4.5-running-with-chrome-headless-shell.html)
+executable installed alongside Chromium. Replay can diverge while sign-in, saves or rendering
+are in flight. Once a problem is understood, add a focused regression to the browser suite.
+The temporary database is removed at exit. Keep traces local and delete them when done.
+
 ### Local development snapshot
 
 To work on a **disposable local copy**, use an unmodified [Export](#export) JSON file.

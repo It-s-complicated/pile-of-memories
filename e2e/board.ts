@@ -1,28 +1,10 @@
-import { fork } from "node:child_process";
-import { once } from "node:events";
 import { expect, test as base, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
+import { withBoard } from "./with-board.ts";
 
-// The board is a single shared dataset. A fresh browser context alone would
-// leave saves behind for later tests, other browsers and retries.
 export const test = base.extend({
-  baseURL: async ({ browserName }, use, { parallelIndex }) => {
-    const port = Number(process.env.UI_TEST_PORT ?? 5191) + parallelIndex;
-    const server = fork(new URL("./server.ts", import.meta.url), {
-      env: { UI_TEST_PORT: String(port) },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    });
-    const exited = once(server, "exit");
-    try {
-      const [origin] = await Promise.race([once(server, "message"), exited]);
-      if (typeof origin !== "string")
-        throw new Error(`Could not start ${browserName} board on port ${port}`);
-      await use(origin);
-    } finally {
-      if (server.connected) server.disconnect();
-      await exited;
-    }
-  },
+  baseURL: async ({ browserName }, use, { parallelIndex }) =>
+    withBoard(browserName, use, parallelIndex),
   context: async ({ context, baseURL }, use) => {
     await context.route(
       (url) => url.origin !== baseURL,
