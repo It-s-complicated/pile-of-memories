@@ -12,6 +12,7 @@ const { page } = vi.hoisted(() => ({
 
 vi.mock("$app/navigation", () => ({ goto: vi.fn() }));
 vi.mock("$app/state", () => ({ page }));
+vi.mock("#lib/themes.remote.js", () => ({ editTheme: { pending: 0 } }));
 vi.mock("#lib/cards.remote.js", () => ({ getLiveCards: () => live }));
 vi.mock("#lib/relationships.remote.js", () => ({
   getRelatedMemories: () => related,
@@ -45,7 +46,15 @@ const related = {
 async function read(cards: Card[], ready = true) {
   return (
     await render(LinkedMemoryReader, {
-      props: { cards, ready, loadError: false, canExplore: true, onexplore: vi.fn() },
+      props: {
+        cards,
+        themes: [],
+        ontheme: vi.fn(),
+        ready,
+        loadError: false,
+        canExplore: true,
+        onexplore: vi.fn(),
+      },
     })
   ).body.replace(/<!--[\s\S]*?-->/g, "");
 }

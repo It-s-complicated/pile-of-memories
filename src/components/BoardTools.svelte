@@ -29,7 +29,9 @@
       <path d="m6 9 6 6 6-6" />
     </svg>
   </button>
-  {#if !board.browseMode}<span class="board-mode">Arrange mode</span>{/if}
+  {#if board.highlighted}
+    <button class="chip-button clear-theme" type="button" onclick={board.clearHighlight}>Clear highlight · {board.highlighted.title}</button>
+  {:else if !board.browseMode}<span class="board-mode">Arrange mode</span>{/if}
 </div>
 
 <div id={popoverId} class="board-tools-popover" popover="auto" role="group" aria-label="Board tools" bind:this={popover}>
@@ -55,6 +57,7 @@
       onclick={() => select(board.openLabels)}
       disabled={!board.canEditBoard}
     >Tags & topics</button>
+    <button type="button" class="board-tool" onclick={() => select(board.openThemes)} disabled={!board.canOpenMemories}>Living Themes</button>
   </div>
   <div class="board-tool-group">
     <button
@@ -95,6 +98,15 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
+  }
+
+  .clear-theme {
+    max-width: min(46vw, 22rem);
+    min-height: 44px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--paper);
   }
 
   .board-tools-trigger {

@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import type { Theme } from "#lib/themes.js";
   import { cardKindLabels } from "#lib/card.js";
   import {
     memoryListSettingsSchema,
@@ -19,6 +20,7 @@
 
   interface Props {
     cards: Card[];
+    themes: Theme[];
     onclose: () => void;
     onlocate: (card: Card) => void;
   }
@@ -26,21 +28,39 @@
   const defaultSettings = {
     sort: "updated-desc",
     kinds: [],
+    themeIds: [],
     tags: [],
   } satisfies MemoryListSettings;
-  let { cards, onclose, onlocate }: Props = $props();
+  let { cards, themes, onclose, onlocate }: Props = $props();
   let stored = $state<MemoryListSettings>(getStoredSettings());
   let search = $state("");
   let availableTags = $derived(
     canonicalizeLabels(cards.flatMap((card) => [...card.tags, ...card.topics]))
       .toSorted((a, b) => a.localeCompare(b)),
   );
-  // A saved filter for a merged or deleted label must not hide every result.
+  // Stale filters for merged labels or hidden themes must not hide every result.
+  let selectedThemes = $derived(themes.filter((theme) => stored.themeIds.includes(theme.id)));
+  let members = $derived(new Set(selectedThemes.flatMap((theme) => theme.cardIds)));
   let settings = $derived.by(() => {
     const selected = new Set(stored.tags.map((tag) => tag.toLowerCase()));
-    return { ...stored, tags: availableTags.filter((tag) => selected.has(tag.toLowerCase())) };
+    return {
+      ...stored,
+      tags: availableTags.filter((tag) => selected.has(tag.toLowerCase())),
+      themeIds: selectedThemes.map((theme) => theme.id),
+    };
   });
-  let visibleCards = $derived(sortAndFilterCards(cards, settings, search));
+  let visibleCards = $derived(sortAndFilterCards(
+    selectedThemes.length ? cards.filter((card) => members.has(card.id)) : cards, settings, search,
+  ));
+
+  function toggleTheme(id: string) {
+    saveSettings({
+      ...settings,
+      themeIds: settings.themeIds.includes(id)
+        ? settings.themeIds.filter((value) => value !== id)
+        : [...settings.themeIds, id],
+    });
+  }
 
   function getStoredSettings(): MemoryListSettings {
     try {
@@ -151,6 +171,23 @@
           </div>
         </fieldset>
       {/if}
+      {#if themes.length}
+        <fieldset>
+          <legend>Living Themes · matches any</legend>
+          <div class="tag-filters">
+            {#each themes as theme (theme.id)}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={settings.themeIds.includes(theme.id)}
+                  onchange={() => toggleTheme(theme.id)}
+                />
+                <span>{theme.title}</span>
+              </label>
+            {/each}
+          </div>
+        </fieldset>
+      {/if}
     </div>
 
     {#if visibleCards.length}
@@ -201,13 +238,13 @@
     {/if}
 
     <footer>
-      {#if search || settings.tags.length || settings.kinds.length}
+      {#if search || selectedThemes.length || settings.tags.length || settings.kinds.length}
         <button
           type="button"
           class="clear-filters"
           onclick={() => {
             search = "";
-            saveSettings({ ...settings, tags: [], kinds: [] });
+            saveSettings({ ...settings, tags: [], kinds: [], themeIds: [] });
           }}
         >Clear filters</button>
       {/if}
@@ -249,13 +286,15 @@
   }
 
   .list-controls {
+    max-height: 45dvh;
+    overflow: auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(12rem, 0.6fr) 1fr;
     align-items: start;
     gap: 1rem;
   }
 
-  .list-controls fieldset:nth-of-type(2) {
+  .list-controls fieldset:nth-of-type(n+2) {
     grid-column: 1 / -1;
   }
 

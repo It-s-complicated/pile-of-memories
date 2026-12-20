@@ -4,6 +4,7 @@ import { generateKeyPair, SignJWT } from "jose";
 import { beforeAll, expect, it, vi } from "vite-plus/test";
 import type { Card } from "#lib/card.js";
 import type { LabelDefinition } from "#lib/labels.js";
+import { generateThemeReview } from "#lib/server/theme-review.js";
 import { enrichMemory } from "#lib/server/enrichment.js";
 import { generateReflection, suggestRelatedCards } from "#lib/server/exploration.js";
 import {
@@ -203,4 +204,36 @@ it("refuses to start against a database that is not a mock", () => {
   env.database = "/data/memories.sqlite";
 
   expect(() => withMockedServices(() => new Response())).toThrow(".data/mock.sqlite");
+});
+
+it("reviews the pile through OpenCode, respecting hidden themes and rejected additions", async () => {
+  const cards = [
+    card(1, "Winter", "River"),
+    card(2, "Spring", "Birds"),
+    card(3, "Summer", "Garden"),
+  ];
+  const context = { cards, relationshipDecisions: [], themes: [] };
+  const [proposal] = await generateThemeReview(context, new AbortController());
+  expect(proposal?.themeId).toBeNull();
+  expect(proposal?.body).toContain("?memory=" + cards[0]?.id);
+  const theme = {
+    id: crypto.randomUUID(),
+    title: "Seasons",
+    body: "",
+    updatedAt: 1,
+    cardIds: [cards[0]!.id],
+    excludedIds: [cards[1]!.id],
+    pending: null,
+  };
+  const [update] = await generateThemeReview(
+    { ...context, themes: [{ ...theme, status: "active" }] },
+    new AbortController(),
+  );
+  expect(update).toMatchObject({ themeId: theme.id, cardIds: [cards[0]!.id, cards[2]!.id] });
+  expect(
+    await generateThemeReview(
+      { ...context, themes: [{ ...theme, status: "hidden" }] },
+      new AbortController(),
+    ),
+  ).toEqual([]);
 });

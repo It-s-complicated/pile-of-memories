@@ -99,12 +99,7 @@ export async function suggestRelatedCards(
   };
 }
 
-export async function generateReflection(
-  cards: Card[],
-  question: string,
-  abortController: AbortController,
-  onUsage?: (usage: TokenUsage) => void,
-): Promise<Reflection> {
+export function reflectionClient() {
   if (!OPENCODE_API_KEY) throw new Error("Missing reflection credentials");
   const threadId = generateMessageId();
   const provider = openaiCompatible({
@@ -115,9 +110,17 @@ export async function generateReflection(
     models: [REFLECTION_MODEL],
     api: "responses",
   });
+  return { adapter: provider(REFLECTION_MODEL), threadId };
+}
+
+export async function generateReflection(
+  cards: Card[],
+  question: string,
+  abortController: AbortController,
+  onUsage?: (usage: TokenUsage) => void,
+): Promise<Reflection> {
   const result = await chat({
-    adapter: provider(REFLECTION_MODEL),
-    threadId,
+    ...reflectionClient(),
     abortController,
     outputSchema: reflectionSchema,
     middleware: [{ name: "exploration-usage", onUsage: (_context, usage) => onUsage?.(usage) }],

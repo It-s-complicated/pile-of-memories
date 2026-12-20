@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { Card, CaptureInput } from "./card";
 import { getNodesBounds, getViewportForBounds } from "@xyflow/svelte";
 
-const { cards, labels, local, capture, move } = vi.hoisted(() => {
+const { cards, themes, labels, local, capture, move } = vi.hoisted(() => {
   const query = () => ({
     current: [] as unknown[],
     ready: true,
@@ -14,6 +14,7 @@ const { cards, labels, local, capture, move } = vi.hoisted(() => {
   return {
     cards: query(),
     labels: query(),
+    themes: query(),
     local: { data: [] as Card[], isReady: true },
     capture: vi.fn<(input: CaptureInput) => Promise<{ id: string }>>(),
     move: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock("./cards.remote", () => ({
   captureMemory: capture,
   updateCardPositions: move,
 }));
+vi.mock("./themes.remote", () => ({ getLiveThemes: () => themes }));
 vi.mock("./labels.remote", () => ({ getLiveLabels: () => labels }));
 vi.mock("./capture-navigation", () => ({ openCapture: vi.fn(), closeCapture: vi.fn() }));
 vi.mock("./card-collection", () => ({
@@ -67,7 +69,7 @@ beforeEach(() => {
   move.mockReset().mockResolvedValue([]);
   labels.ready = true;
   vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-  for (const query of [cards, labels]) {
+  for (const query of [cards, labels, themes]) {
     query.current = [];
     query.done = false;
     query.error = undefined;
@@ -274,7 +276,7 @@ it("backs off after stream handshakes followed by database errors, even with sta
   }
 });
 
-it("resets backoff only after both streams yield fresh snapshots", async () => {
+it("resets backoff only after all streams yield fresh snapshots", async () => {
   const board = new BoardState("owner");
   cards.done = true;
   board.keepLiveUpdatesFlowing();
@@ -286,6 +288,7 @@ it("resets backoff only after both streams yield fresh snapshots", async () => {
   await vi.advanceTimersByTimeAsync(10_000);
   cards.current = [];
   labels.current = [];
+  themes.current = [];
   board.keepLiveUpdatesFlowing();
 
   cards.done = true;
@@ -294,11 +297,11 @@ it("resets backoff only after both streams yield fresh snapshots", async () => {
   expect(cards.reconnect).toHaveBeenCalledTimes(3);
 });
 
-it.each(["cards", "labels"] as const)(
+it.each(["cards", "labels", "themes"] as const)(
   "keeps retry deadlines while the other stream updates and %s has ended",
   async (endedStream) => {
     const board = new BoardState("owner");
-    const ended = endedStream === "cards" ? cards : labels;
+    const ended = { cards, labels, themes }[endedStream];
     const live = endedStream === "cards" ? labels : cards;
     let cleanup: (() => void) | void;
     const rerunEffect = () => {
@@ -322,7 +325,7 @@ it.each(["cards", "labels"] as const)(
   },
 );
 
-it("cancels a pending retry when both streams recover", async () => {
+it("cancels a pending retry when all streams recover", async () => {
   const board = new BoardState("owner");
   cards.done = true;
   board.keepLiveUpdatesFlowing();
@@ -334,6 +337,7 @@ it("cancels a pending retry when both streams recover", async () => {
   cards.done = false;
   cards.current = [];
   labels.current = [];
+  themes.current = [];
   board.keepLiveUpdatesFlowing();
   expect(vi.getTimerCount()).toBe(0);
   await vi.advanceTimersByTimeAsync(60_000);
@@ -360,3 +364,36 @@ it.each(["unmount", "sign out"])(
     expect(cards.reconnect).toHaveBeenCalledTimes(2);
   },
 );
+
+it("frames the highlighted memories without moving any cards and clears the highlight", () => {
+  const target = memory("river", 3800);
+  const other = memory("hill", -2500);
+  local.data = [target, other];
+  const theme = {
+    id: "season",
+    title: "Winter",
+    body: "",
+    updatedAt: 1,
+    status: "active" as const,
+    cardIds: [target.id],
+    excludedIds: [],
+    pending: null,
+  };
+  themes.current = [theme];
+  const { board } = withViewport();
+  measure(board);
+  board.highlight(theme);
+  const { x, y, zoom } = board.viewport;
+  expect(x + target.position.x * zoom).toBeGreaterThanOrEqual(0);
+  expect(x + (target.position.x + 320) * zoom).toBeLessThanOrEqual(board.canvasWidth);
+  expect(y + target.position.y * zoom).toBeGreaterThanOrEqual(0);
+  expect(y + (target.position.y + 360) * zoom).toBeLessThanOrEqual(board.canvasHeight);
+  expect(board.nodes.map((n) => n.position)).toEqual([
+    { x: 3800, y: 800 },
+    { x: -2500, y: 800 },
+  ]);
+  expect(board.highlighted?.id).toBe(theme.id);
+  board.clearHighlight();
+  expect(board.highlighted).toBeUndefined();
+  expect(move).not.toHaveBeenCalled();
+});

@@ -39,10 +39,22 @@ replace it completely, including deletions.
 
 All board writes use short synchronous immediate transactions. Publication and MCP placement
 read current cards after taking the writer lock. Manual layout Apply compares reviewed active IDs
-and coordinates before changing anything. On commit the process invalidates both live queries.
+and coordinates before changing anything. On commit the process invalidates the live queries.
 Each subscription registers before its first read; changes during a read or a slow yield coalesce.
 Reconnects read complete snapshots ordered by creation time and ID. There is no cross-process bus:
 do not run multiple servers or edit the database externally while serving.
+
+## Living Themes
+
+`themes` stores a title, Markdown body with `?memory=<id>` citations, status (proposed, active or hidden)
+and creation and update times. A pending update occupies the nullable `proposed_title`, `proposed_body`,
+`proposed_card_ids` (full JSON array) and `proposed_at` on an active row. Keep both creates a separate
+active row. No review history is retained.
+
+`theme_cards` keys each theme/card pair. Removal and rejected additions leave an excluded link until
+the owner includes it again. Archive temporarily hides links. Deleting either endpoint cascades only
+to its links. Themes stream separately from the card cache and are included in SQLite backups,
+outside the v4 content export.
 
 ## Relationships
 
