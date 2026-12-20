@@ -68,9 +68,9 @@ inspector is excluded from production builds.
 ### TypeScript and Svelte checks
 
 Run both `pnpm exec vp check` and `pnpm exec vp run svelte-check`, as CI does.
-Vite+ uses Oxfmt for TypeScript and Oxlint for TypeScript and Svelte scripts.
-Component formatting is opt-in in Oxfmt and remains outside this check. When Git
-hooks are enabled, `vp staged` also lints commits containing only Svelte components.
+Vite+ uses Oxfmt for TypeScript and Svelte components and Oxlint for TypeScript
+and Svelte scripts. Run `pnpm exec vp fmt src` to format source files. When Git
+hooks are enabled, `vp staged` formats and lints staged files before commit.
 
 The second command uses TypeScript 7.1 and Svelte's experimental
 [content mapper](https://github.com/sveltejs/language-tools/tree/master/packages/svelte-check#typescript-7-experimental)

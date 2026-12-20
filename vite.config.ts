@@ -9,9 +9,9 @@ export default defineConfig({
     // https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
     clearMocks: false,
   },
+  fmt: { svelte: true },
   staged: {
-    // Svelte-only commits have lint targets but no formatter targets.
-    "*": "vp check --fix --no-error-on-unmatched-pattern",
+    "*": "vp check --fix",
   },
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
