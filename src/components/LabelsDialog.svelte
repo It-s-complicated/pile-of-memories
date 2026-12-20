@@ -335,7 +335,7 @@
 {#snippet destination()}
   <label class="memory-field">
     <span>Merge into</span>
-    <select bind:value={targetId} disabled={busy}>
+    <select bind:value={targetId} disabled={busy} oninput={() => (failure = "")}>
       <option value="">New {filter}</option>
       {#each group as label (label.id)}
         <option value={label.id} disabled={sourceIds.includes(label.id)}>{label.name}</option>
@@ -345,7 +345,13 @@
   {#if !targetId}
     <label class="memory-field">
       <span>New {filter} name</span>
-      <input bind:value={newName} maxlength={MAX_LABEL_LENGTH} required disabled={busy} />
+      <input
+        bind:value={newName}
+        oninput={() => (failure = "")}
+        maxlength={MAX_LABEL_LENGTH}
+        required
+        disabled={busy}
+      />
     </label>
     <label class="memory-field">
       <span>Enrichment description</span>
