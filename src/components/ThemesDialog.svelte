@@ -386,12 +386,12 @@
     >
       {#if step === 0}
         {@render writing(draft)}
-      {:else if step === 1}
-        {@render links(draft)}
-      {:else}
+      {:else if step === 2}
         {@render reading(draft, accepting ? "Accept this version" : "Preview")}
       {/if}
     </form>
+    <!-- Enter in the source search must not submit the theme form. -->
+    {#if step === 1}{@render links(draft)}{/if}
   {:else if requesting}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>

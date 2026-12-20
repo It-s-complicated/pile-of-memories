@@ -304,6 +304,7 @@ test("Escape backs out of a deletion without losing the edit and returns to Boar
   await button(page, "Delete").press("Enter");
   await expect(button(page, "Delete permanently")).toBeEnabled();
   await page.keyboard.press("Escape");
+  await expect(button(page, "Delete")).toBeFocused();
   await expect(name).toHaveValue("Night walks");
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
@@ -506,7 +507,10 @@ test.describe("Phone management", () => {
     const body = dialog.getByRole("textbox", { name: /Synthesis/ });
     await body.fill("A crossing at dusk.");
     await button(page, "Link memories").tap();
-    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("ferry");
+    const findMemory = dialog.getByRole("searchbox", { name: "Find memories" });
+    await findMemory.fill("ferry");
+    await findMemory.press("Enter");
+    await expect(findMemory).toBeVisible();
     await button(page, "Cite Lantern ferry").tap();
     await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
     await review(page, "Select and cite a memory");
