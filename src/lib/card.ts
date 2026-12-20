@@ -1,6 +1,6 @@
 import * as z from "zod";
 import { explorationOriginSchema } from "./exploration-analytics.ts";
-import { labelsSchema, MAX_LABELS } from "./labels.ts";
+import { canonicalizeLabels, labelSchema, labelsSchema, MAX_LABELS } from "./labels.ts";
 import { httpUrlSchema } from "./markdown.ts";
 
 export const cardIdSchema = z.uuidv4();
@@ -48,7 +48,8 @@ export const memoryListSettingsSchema = z
     ]),
     kinds: z.array(cardKindSchema).default([]),
     themeIds: z.array(z.uuid()).default([]),
-    tags: labelsSchema,
+    // A selection can span more labels than a single memory can hold.
+    tags: z.array(labelSchema).transform(canonicalizeLabels),
   })
   .strict();
 export type MemoryListSettings = z.infer<typeof memoryListSettingsSchema>;
