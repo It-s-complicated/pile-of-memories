@@ -18,3 +18,4 @@ memories.json
 .vitest/
 playwright-report/
 test-results/
+.oracle-gaps-*/

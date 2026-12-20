@@ -19,6 +19,7 @@
     "db:backup": "node scripts/backup.ts",
     "db:import": "node scripts/import-postgres.ts",
     "test:ui": "playwright test",
+    "test:oracles": "pnpm exec vp test run .property.test.ts",
     "svelte-check": "svelte-check --tsconfig ./tsconfig.json --tsgo-experimental-api",
     "prepare": "svelte-kit sync"
   },
@@ -44,17 +45,20 @@
     "@sveltejs/kit": "3.2.0",
     "@tanstack/browser-db-sqlite-persistence": "^1.0.0-rc.1.10",
     "@tanstack/intent": "^0.5.7",
+    "@tanstack/oracles": "0.0.7",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@typescript/native-preview": "npm:typescript@7.1.1-rc",
     "@xyflow/svelte": "^1.7.1",
     "drizzle-kit": "1.0.0-rc.6",
+    "fast-check": "^4.11.1",
     "msw": "^3.0.11",
     "pg": "^8.23.1",
     "svelte-check": "^4.8.1",
     "typescript": "6.0.3",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "vitest": "5.1.0"
   },
   "devEngines": {
     "packageManager": {
