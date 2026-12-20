@@ -212,6 +212,21 @@ it("reveals only the latest save, even when it publishes before acknowledgement"
   expectVisible(board, latest);
 });
 
+it("keeps the chosen memory in view when a capture from List publishes later", async () => {
+  const chosen = memory("chosen", 2600);
+  const incoming = memory("incoming", -2500);
+  local.data = [chosen];
+  const { board } = withViewport();
+  measure(board);
+  board.openList();
+  await board.addMemory({ id: incoming.id, body: incoming.body });
+  board.locateMemory(chosen);
+  local.data = [chosen, incoming];
+  measure(board);
+  board.revealCapture();
+  expectVisible(board, chosen);
+});
+
 it("invalidates overlapping previews and reveals the newly published card only after Cancel", async () => {
   const kept = memory("kept");
   local.data = [kept, memory("moved", 1600)];

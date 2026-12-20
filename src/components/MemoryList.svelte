@@ -3,14 +3,22 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
   import { getBoardControls } from "#lib/board-controls.svelte.js";
-  import { cardKindLabels, type MemoryListSettings } from "#lib/card.js";
+  import { cardKindLabels, type Card, type MemoryListSettings } from "#lib/card.js";
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor } from "#lib/scene.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
 
   const board = getBoardControls();
   const filters = board.filters;
+
+  async function locate(card: Card) {
+    board.locateMemory(card);
+    // Let Svelte remove inert before handing keyboard focus to the card.
+    await tick();
+    document.getElementById(`board-memory-${card.id}`)?.focus({ preventScroll: true });
+  }
 </script>
 
 <section class="catalog" aria-label="Memory list">
@@ -61,7 +69,7 @@
                 {:else}
                   <p class="empty-body">No body text.</p>
                 {/if}
-                <button type="button" class="secondary-button" onclick={() => board.locateMemory(card)}>
+                <button type="button" class="secondary-button" onclick={() => locate(card)}>
                   Locate on board
                 </button>
               </div>

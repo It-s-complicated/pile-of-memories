@@ -10,7 +10,8 @@
   const directions = [-1, 1] as const;
   let current = $state<string>();
   let index = $derived(filters.results.findIndex((card) => card.id === current));
-  let selection = $derived([...filters.settings.kinds, ...filters.settings.tags, ...filters.themes.map((t) => t.title)].join(" · "));
+  let selection = $derived(filters.labels.join(" · "));
+
 
   function step(direction: 1 | -1) {
     const matches = filters.results;
