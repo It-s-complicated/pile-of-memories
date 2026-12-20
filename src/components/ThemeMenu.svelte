@@ -87,14 +87,8 @@
     padding-block: 0.25rem;
   }
 
-  .index-heading .tool-button[aria-expanded] {
-    border-color: transparent;
+  .index-heading button:first-child {
     font-weight: 650;
-    background: transparent;
-  }
-
-  .index-heading .tool-button:hover {
-    background: var(--ink-tint);
   }
 
   .index .entries {

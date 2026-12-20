@@ -89,9 +89,7 @@
   </div>
 
   {#if board.listOpen}
-    <div class="list-surface">
-      <MemoryList />
-    </div>
+    <MemoryList />
   {/if}
 
   {#if board.persistenceError}
@@ -226,10 +224,6 @@
     box-sizing: border-box;
     gap: 1rem;
     padding: var(--edge);
-  }
-
-  .list-surface {
-    min-height: 0;
   }
 
   @media (min-width: 1021px) and (min-height: 700px) {
