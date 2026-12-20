@@ -18,6 +18,7 @@
     "db:seed": "node scripts/seed.ts",
     "db:backup": "node scripts/backup.ts",
     "db:import": "node scripts/import-postgres.ts",
+    "test:ui": "playwright test",
     "svelte-check": "svelte-check --tsconfig ./tsconfig.json --tsgo-experimental-api",
     "prepare": "svelte-kit sync"
   },

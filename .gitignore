@@ -16,3 +16,5 @@ docs
 !.agents/skills/board-review/
 memories.json
 .vitest/
+playwright-report/
+test-results/

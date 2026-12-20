@@ -36,7 +36,11 @@ for (const file of [
   "src",
   "static",
 ]) {
-  cpSync(join(root, file), join(directory, file), { recursive: true });
+  cpSync(join(root, file), join(directory, file), {
+    recursive: true,
+    // Vitest also discovers tests under .data while this server is running.
+    filter: (source) => !source.endsWith(".test.ts"),
+  });
 }
 process.chdir(directory);
 seedBoard(join(directory, ".data", "mock.sqlite"));
