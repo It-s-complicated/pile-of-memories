@@ -65,6 +65,26 @@ Svelte Inspector is enabled during `vp dev`. Hold **Alt+X** and hover over an el
 source location; click to open it in your editor, or right-click for the component stack. The
 inspector is excluded from production builds.
 
+### TypeScript and Svelte checks
+
+Run both `pnpm exec vp check` and `pnpm exec vp run svelte-check`, as CI does.
+Vite+ uses Oxfmt for TypeScript and Oxlint for TypeScript and Svelte scripts.
+Component formatting is opt-in in Oxfmt and remains outside this check. When Git
+hooks are enabled, `vp staged` also lints commits containing only Svelte components.
+
+The second command uses TypeScript 7.1 and Svelte's experimental
+[content mapper](https://github.com/sveltejs/language-tools/tree/master/packages/svelte-check#typescript-7-experimental)
+for component props and template expressions, plus Svelte and CSS diagnostics.
+Type route and hook exports explicitly using `./$types` and `@sveltejs/kit/hooks`.
+
+Oxlint cannot run content mappers yet. The root TypeScript project uses a generic
+component declaration for imports. [tsconfig.svelte.json](tsconfig.svelte.json)
+replaces that fallback with the mapper. Editors that discover only `tsconfig.json`
+need Svelte language support for components. If your editor supports selecting a
+project, use `tsconfig.svelte.json` with TypeScript 7.1 and allow the mapper only in
+a trusted workspace. For compiler diagnostics alone, run
+`pnpm exec tsc -p tsconfig.svelte.json --noEmit --runExternalCode`.
+
 ### Mock mode
 
 To run the app without accounts, API keys or network access:

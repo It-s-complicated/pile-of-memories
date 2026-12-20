@@ -10,10 +10,18 @@ export default defineConfig({
     clearMocks: false,
   },
   staged: {
-    "*": "vp check --fix",
+    // Svelte-only commits have lint targets but no formatter targets.
+    "*": "vp check --fix --no-error-on-unmatched-pattern",
   },
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    overrides: [
+      {
+        files: ["**/*.svelte", "**/*.svelte.ts"],
+        env: { svelte: true },
+        rules: { "typescript/no-explicit-any": "error" },
+      },
+    ],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },
   },
