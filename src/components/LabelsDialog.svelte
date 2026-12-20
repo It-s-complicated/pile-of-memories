@@ -12,6 +12,7 @@
   import { saveLabel, deleteLabel, mergeLabels } from "#lib/labels.remote.js";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
+  import ReviewAction from "./ReviewAction.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
   import DeleteAction from "./DeleteAction.svelte";
@@ -42,6 +43,21 @@
       (label) =>
         label.name.toLowerCase().includes(term) || label.description.toLowerCase().includes(term),
     ),
+  );
+
+  const tasks = ["Missing descriptions", "Unused labels"] as const;
+  type Task = (typeof tasks)[number];
+  let groups = $derived({
+    "Missing descriptions": group.filter((label) => !label.description),
+    "Unused labels": group.filter((label) => !label.usageCount),
+  });
+  let queue = $state.raw<{ task: Task; ids: string[] }>();
+  let upcoming = $derived(
+    queue
+      ? groups[queue.task].filter(
+          (label) => queue?.ids.includes(label.id) && label.id !== editingId,
+        )
+      : [],
   );
 
   let page = $state<"catalog" | "edit" | "merge">("catalog");
@@ -76,14 +92,22 @@
 
   let title = $derived.by(() => {
     if (page === "catalog") return "Tags & topics";
+    if (queue) return `Review ${filter} · ${upcoming.length + 1} left`;
     if (page === "merge") return confirming ? "Review merge" : `Merge ${filter}s`;
     return `${editingId ? "Edit" : "New"} ${filter}`;
+  });
+
+  let saveText = $derived.by(() => {
+    if (busy) return "Saving…";
+    if (queue) return upcoming.length ? "Save & next" : "Save & finish";
+    return editingId ? "Save changes" : `Create ${kind}`;
   });
 
   function showCatalog() {
     labelForm.element?.reset();
     editingId = undefined;
     page = "catalog";
+    queue = undefined;
     confirming = false;
     failure = message = "";
   }
@@ -94,9 +118,23 @@
     else showCatalog();
   }
 
+  function reviewLabels(task: Task, labels: ManagedLabel[]) {
+    const next = labels[0];
+    if (!next) {
+      showCatalog();
+      message = "Review finished. Skipped labels are unchanged.";
+      return;
+    }
+    queue = { task, ids: labels.map((label) => label.id) };
+    edit(next);
+  }
+
   function finish(text: string) {
-    showCatalog();
-    query = "";
+    if (queue) reviewLabels(queue.task, upcoming);
+    else {
+      showCatalog();
+      query = "";
+    }
     message = text;
     if (!connected) void onreconnect();
   }
@@ -133,7 +171,7 @@
             .join(" ") || "Check the label and try again.";
         return;
       }
-      filter = form.result?.kind ?? kind;
+      if (!queue) filter = form.result?.kind ?? kind;
       finish(form.result ? `Saved “${form.result.name}”.` : "Label saved.");
     } catch (caught) {
       failure = getErrorMessage(caught, "Could not save. Please try again.");
@@ -188,6 +226,21 @@
         </button>
       {/each}
     </div>
+    {#if group.length}
+      <section>
+        <h3 class="label">Review {filter}s</h3>
+        <div class="queues">
+          {#each tasks as task (task)}
+            <ReviewAction
+              label={task}
+              count={groups[task].length}
+              disabled={!available}
+              onclick={() => reviewLabels(task, groups[task])}
+            />
+          {/each}
+        </div>
+      </section>
+    {/if}
     <label class="memory-field">
       <span>Find {filter}s</span>
       <input type="search" bind:value={query} placeholder="Name or description" />
@@ -352,7 +405,7 @@
 {/snippet}
 
 <ManagerDialog
-  section={page === "catalog" ? "Board tools" : "Tags & topics"}
+  section={queue?.task ?? (page === "catalog" ? "Board tools" : "Tags & topics")}
   {title}
   {busy}
   done={page === "catalog"}
@@ -385,7 +438,20 @@
       </div>
     {/if}
   {:else}
-    {@render editor()}
+    {#if queue && editing}
+      <p class="hint queue-note">
+        {#if !groups[queue.task].includes(editing)}
+          This label no longer belongs in this review. Skip to continue.
+        {:else if queue.task === "Missing descriptions"}
+          Describe what belongs here, or skip this label to leave it unchanged.
+        {:else}
+          No active or archived memories use this label. Edit, delete or skip it.
+        {/if}
+      </p>
+    {/if}
+    {#key editingId}
+      {@render editor()}
+    {/key}
   {/if}
 
   {#snippet actions()}
@@ -420,7 +486,20 @@
           </DeleteAction>
         </div>
       {/if}
-      <button type="button" class="secondary-button" onclick={back} disabled={busy}>Cancel</button>
+      <button type="button" class="secondary-button" onclick={back} disabled={busy}>
+        {queue ? "Stop" : "Cancel"}
+      </button>
+      {#if queue}
+        {const task = $derived(queue.task)}
+        <button
+          type="button"
+          class="tool-button"
+          disabled={busy}
+          onclick={() => reviewLabels(task, upcoming)}
+        >
+          Skip
+        </button>
+      {/if}
       {#if page === "merge"}
         <button
           type="button"
@@ -432,7 +511,7 @@
         </button>
       {:else}
         <button type="submit" form={formId} class="card-button" disabled={!available}>
-          {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
+          {saveText}
         </button>
       {/if}
     {/if}
@@ -440,6 +519,14 @@
 </ManagerDialog>
 
 <style>
+  .queues {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+    gap: 0.5rem;
+  }
+  .queue-note {
+    padding-bottom: 1rem;
+  }
   .kinds {
     display: flex;
     gap: 0.5rem;

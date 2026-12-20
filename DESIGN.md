@@ -363,6 +363,13 @@ filled-primary / outlined-topic color roles as card labels. Entrance: 160ms
 fade-rise (cubic-bezier(0.16, 1, 0.3, 1)); disabled under
 prefers-reduced-motion.
 
+### Management dialogs
+
+The two managers use the same search fields, catalog entries, review controls and fixed
+actions. Review counts separate maintenance work from the full catalog. A review keeps
+the current item in focus and offers a way to skip or stop. On phones the dialog fits above
+the keyboard.
+
 ### Memory list
 
 A searchable catalog with native sorting and expandable, hairline-separated rows.

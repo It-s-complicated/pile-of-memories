@@ -390,7 +390,7 @@ test("compare a proposed update, keep the current theme and reopen it from the b
 }) => {
   await manage(page, "Living Themes");
   const dialog = page.getByRole("dialog");
-  await button(page, "Review themes").click();
+  await button(page, "Ask for suggestions").click();
   await expect(dialog).toContainText("OpenCode");
   await button(page, "Request proposals").click();
   await expect(dialog.getByRole("status")).toContainText("proposal");
@@ -478,4 +478,54 @@ test.describe("Phone management", () => {
     await expect(button(page, "Harbour notes")).toBeVisible();
     await expect(button(page, "After dark")).toHaveCount(0);
   });
+});
+
+test("work through unused tags, skip one and save the next definition", async ({ page }) => {
+  await manage(page, "Tags & topics");
+  const dialog = page.getByRole("dialog");
+  const missing = dialog.getByRole("button", { name: /Missing descriptions/ });
+  await missing.click();
+  await dialog
+    .getByRole("textbox", { name: "Enrichment description" })
+    .fill("Routes to explore on foot.");
+  await button(page, "Save & finish").click();
+  await expect(missing).toBeDisabled();
+  await dialog.getByRole("button", { name: /Unused labels/ }).click();
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+  await expect(name).toHaveValue("Job");
+  await button(page, "Skip").click();
+  await expect(name).toHaveValue("Personal development");
+  const description = dialog.getByRole("textbox", { name: "Enrichment description" });
+  await description.fill("Learning a new skill.");
+  await review(page, "Review unused tags");
+  await button(page, "Save & next").click();
+  await expect(name).toHaveValue("Project");
+  await button(page, "Stop").click();
+  await dialog.getByRole("button", { name: /^Personal development$/i }).click();
+  await expect(description).toHaveValue("Learning a new skill.");
+});
+
+test("finish a proposal review without accepting skipped suggestions", async ({ page }) => {
+  await manage(page, "Living Themes");
+  const dialog = page.getByRole("dialog");
+  await button(page, "Ask for suggestions").click();
+  await button(page, "Request proposals").click();
+  await dialog.getByRole("button", { name: /Review pending proposals 2/ }).click();
+  await expect(dialog).toContainText("After dark");
+  await review(page, "Review pending proposals");
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const action of ["Stop", "Skip", "Keep current", "Keep both", "Edit & save", "Accept"]) {
+    await expect(button(page, action)).toBeInViewport({ ratio: 1 });
+  }
+  await review(page, "Narrow proposal review");
+  await button(page, "Skip").click();
+  await expect(dialog).toContainText("Things to draw");
+  await button(page, "Accept").click();
+  await expect(dialog.getByRole("status")).toContainText("Review finished");
+  await expect(dialog.getByRole("button", { name: /Review pending proposals 1/ })).toBeVisible();
+  await button(page, "Done").click();
+  await button(page, "Themes").click();
+  await expect(page.getByRole("checkbox", { name: /Things to draw/ })).toBeVisible();
+  await button(page, "Read After dark").click();
+  await expect(button(page, "Keep current")).toBeEnabled();
 });

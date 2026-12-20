@@ -11,6 +11,7 @@
   } from "#lib/themes.js";
   import { editTheme, reviewThemes } from "#lib/themes.remote.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import ReviewAction from "./ReviewAction.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
   import DeleteAction from "./DeleteAction.svelte";
@@ -39,6 +40,12 @@
   let draft = $state<ThemeDraft>();
   let original = $state.raw<Theme>();
   let requesting = $state(false);
+  let proposals = $derived(themes.filter((theme) => theme.pending || theme.status === "proposed"));
+  let queue = $state.raw<string[]>([]);
+  let inReview = $derived(!!selected && queue.includes(selected.id));
+  let upcoming = $derived(
+    proposals.filter((theme) => queue.includes(theme.id) && theme.id !== selectedId),
+  );
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
   let results = $derived(
@@ -70,17 +77,28 @@
     if (draft) return original ? "Edit theme" : "New theme";
     if (requesting) return "Request proposals";
     if (!selected) return "Living Themes";
+    if (inReview) return `Review proposals · ${upcoming.length + 1} left`;
     return suggestion ? "Review proposal" : "Theme details";
   });
 
-  function select(id?: string) {
+  function select(id?: string, reviewIds: string[] = []) {
+    queue = reviewIds;
     draft = undefined;
     selectedId = id;
     failure = message = "";
   }
 
+  function reviewProposals(items: Theme[]) {
+    select(
+      items[0]?.id,
+      items.map((theme) => theme.id),
+    );
+    if (!items.length) message = "Review finished. Skipped proposals are still available.";
+  }
+
   function back() {
-    if (draft) select(original?.id);
+    if (draft) select(original?.id, queue);
+    else if (inReview) select();
     else if (requesting) {
       requesting = false;
       failure = "";
@@ -88,6 +106,7 @@
   }
 
   function edit(theme?: Theme) {
+    if (!theme) queue = [];
     original = theme;
     const source = theme?.pending ?? theme;
     draft = source
@@ -112,8 +131,13 @@
   async function save(input: ThemeAction) {
     if (busy) return;
     failure = message = "";
+    const advance = inReview;
     try {
       const id = await editTheme(input);
+      if (advance) {
+        reviewProposals(upcoming);
+        return;
+      }
       select(input.action === "delete" ? undefined : id);
       if (input.action === "delete") message = "Theme deleted. Its memories were kept.";
     } catch (e) {
@@ -128,7 +152,7 @@
       requesting = false;
       if (count) query = "";
       message = count
-        ? `${count} ${count === 1 ? "proposal" : "proposals"} ready for review.`
+        ? `${count} new ${count === 1 ? "proposal" : "proposals"} received.`
         : "No new changes to suggest.";
     } catch (e) {
       failure = getErrorMessage(e);
@@ -159,6 +183,14 @@
     {:else if !ready}
       <p class="hint" role="status">Loading themes…</p>
     {:else}
+      {#if proposals.length}
+        <ReviewAction
+          label="Review pending proposals"
+          count={proposals.length}
+          disabled={busy}
+          onclick={() => reviewProposals(proposals)}
+        />
+      {/if}
       <label class="memory-field">
         <span>Find themes</span>
         <input type="search" bind:value={query} placeholder="Title or synthesis" />
@@ -351,7 +383,7 @@
   {message}
   {failure}
   oncancel={back}
-  done={!draft && !requesting}
+  done={!draft && !requesting && !inReview}
   wide={!!selected?.pending && !draft}
 >
   {#if draft}
@@ -381,6 +413,13 @@
       </p>
     </div>
   {:else if selected}
+    {#if inReview}
+      <p class="hint queue-note">
+        {suggestion
+          ? "A decision opens the next proposal. Skip leaves this one pending."
+          : "This proposal has already been resolved. Skip to continue."}
+      </p>
+    {/if}
     {@render details(selected)}
   {:else}
     {@render catalog()}
@@ -411,8 +450,18 @@
       {const theme = $derived(selected)}
       {const target = $derived({ id: theme.id, updatedAt: theme.updatedAt })}
       <button type="button" class="tool-button all" disabled={busy} onclick={() => select()}>
-        All themes
+        {inReview ? "Stop" : "All themes"}
       </button>
+      {#if inReview}
+        <button
+          type="button"
+          class="tool-button"
+          disabled={busy}
+          onclick={() => reviewProposals(upcoming)}
+        >
+          Skip
+        </button>
+      {/if}
       {#if theme.pending}
         <button
           type="button"
@@ -459,7 +508,7 @@
           requesting = true;
         }}
       >
-        Review themes
+        Ask for suggestions
       </button>
       <button
         type="button"
@@ -474,6 +523,10 @@
 </ManagerDialog>
 
 <style>
+  .queue-note {
+    padding-bottom: 1rem;
+  }
+
   .comparison {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

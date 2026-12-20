@@ -99,7 +99,7 @@ leaving the machine.
 
 - **Pocket ID:** "Continue with Pocket ID" signs in at once as the approved mock account.
 - **OpenCode:** a title is the memory's first line. A reflection is a fixed text that cites the
-  selected cards. Review themes proposes a cited pair, then suggests an eligible addition to
+  selected cards. Request proposals generates a cited pair, then suggests an eligible addition to
   an active theme when available.
 - **TypeSafe:** a label is suggested when its name appears in the memory. The card type is the
   first of memory, idea or note that the text mentions, otherwise note. Cards are related when
@@ -379,6 +379,22 @@ Deleting a label requires confirmation and removes only its assignments, never t
 **Merge tags** and **Merge topics** replace one or more labels with a new or existing label of the
 same type. Confirming removes the source definitions and gives each affected card one copy of the
 target, including archived cards. Label changes refresh both labels and card snapshots after commit.
+
+Use **Missing descriptions** or **Unused labels** to review one group at a time. Counts cover
+the whole selected type, including assignments on archived memories. **Skip** leaves an item
+unchanged for later. **Stop** returns to the catalog. Only a save or a confirmed deletion changes
+the current item. To combine several labels, use **Merge tags** or **Merge topics** and check
+the destination and affected assignments before confirming.
+
+## Managing Living Themes
+
+In **Board tools**, open **Living Themes**. **Review pending proposals** walks through existing
+suggestions without contacting OpenCode. Compare the readings and linked memories, then make a
+decision or skip to the next item. **Stop** returns to the catalog. Opening one theme directly
+keeps you on that theme after a decision.
+
+To ask for new suggestions, choose **Ask for suggestions**. Check what will be sent to OpenCode,
+then choose **Request proposals**. You still decide which proposals to accept.
 
 ## Finding memories
 
