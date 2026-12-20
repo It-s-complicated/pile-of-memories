@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import { review, signIn, test } from "./board.ts";
 
 function button(page: Page, name: string) {
@@ -188,6 +188,40 @@ test.describe("Phone", () => {
     await expect(rows).toHaveCount(4);
     await expect(search).toHaveValue("");
   });
+});
+
+test("repeated Escape during a failed save leaves the draft visible for retry", async ({
+  page,
+}) => {
+  await signIn(page);
+  await button(page, "List").click();
+  await button(page, "New memory").click();
+  const text = "Lanterns on the breakwater";
+  await draft(page).fill(text);
+
+  const pending = Promise.withResolvers<Route>();
+  const interception = await page.route("**/*", (route, request) => {
+    if (request.method() !== "POST") return route.fallback();
+    pending.resolve(route);
+  });
+  await button(page, "Save").click();
+  const save = await pending.promise;
+  // Give the browser a frame to process each native dialog close request.
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await save.abort();
+  await interception.dispose();
+
+  const dialog = page.getByRole("dialog", { name: "New memory" });
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(draft(page)).toHaveValue(text);
+  await expect(draft(page)).toBeEditable();
+  await button(page, "Save").click();
+  await expect(dialog).toBeHidden();
+  const list = page.getByRole("region", { name: "Memory list" });
+  await expect(list.getByRole("listitem").filter({ hasText: text })).toHaveCount(1);
 });
 
 for (const action of ["Cancel", "Save"]) {

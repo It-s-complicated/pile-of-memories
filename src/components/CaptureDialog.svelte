@@ -79,9 +79,11 @@
   }
 </script>
 
+<!-- Repeated Escape can produce a cancel event that preventDefault cannot stop. -->
 <dialog
   class="memory-dialog capture"
   aria-labelledby="new-memory-title"
+  closedby={busy ? "none" : "closerequest"}
   oncancel={(event) => {
     event.preventDefault();
     closeCapture();
