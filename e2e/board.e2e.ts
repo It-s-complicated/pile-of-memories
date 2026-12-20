@@ -385,6 +385,42 @@ test("review a merge, go back and keep one existing tag on every affected memory
   }
 });
 
+test("retry a conflicting topic merge with the selected source and new description intact", async ({
+  page,
+}) => {
+  await manage(page, "Tags & topics");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Topics/ }).click();
+  await button(page, "Merge topics").click();
+  await dialog.getByRole("checkbox", { name: /Sketches/ }).check();
+
+  const name = dialog.getByRole("textbox", { name: "New topic name" });
+  const description = dialog.getByRole("textbox", { name: "Enrichment description" });
+  await name.fill("Walks");
+  await description.fill("Maps of the tide and the shoreline.");
+  await button(page, "Review merge").click();
+  await button(page, "Merge topics").click();
+  await expect(dialog.getByRole("alert")).toContainText("name is taken");
+  await expect(description).toHaveValue("Maps of the tide and the shoreline.");
+  await name.fill("Tide charts");
+  await expect(dialog.getByRole("alert")).toBeHidden();
+  await button(page, "Review merge").click();
+  await expect(dialog).toContainText("Sketches");
+  await button(page, "Merge topics").click();
+  await expect(dialog.getByRole("status")).toContainText("Tide charts");
+  const snapshot = await (await page.request.get("/export")).json();
+  expect(snapshot.labels).toContainEqual(
+    expect.objectContaining({
+      name: "Tide charts",
+      kind: "topic",
+      description: "Maps of the tide and the shoreline.",
+    }),
+  );
+  expect(snapshot.memories).toContainEqual(
+    expect.objectContaining({ title: "Pocket tide map", topics: ["Tide charts"] }),
+  );
+});
+
 test("compare a proposed update, keep the current theme and reopen it from the board", async ({
   page,
 }) => {

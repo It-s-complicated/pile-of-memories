@@ -347,7 +347,7 @@
 {#snippet destination()}
   <label class="memory-field">
     <span>Merge into</span>
-    <select bind:value={targetId} disabled={busy}>
+    <select bind:value={targetId} disabled={busy} oninput={() => (failure = "")}>
       <option value="">New {filter}</option>
       {#each group as label (label.id)}
         <option value={label.id} disabled={sourceIds.includes(label.id)}>{label.name}</option>
@@ -357,7 +357,13 @@
   {#if !targetId}
     <label class="memory-field">
       <span>New {filter} name</span>
-      <input bind:value={newName} maxlength={MAX_LABEL_LENGTH} required disabled={busy} />
+      <input
+        bind:value={newName}
+        oninput={() => (failure = "")}
+        maxlength={MAX_LABEL_LENGTH}
+        required
+        disabled={busy}
+      />
     </label>
     <label class="memory-field">
       <span>Enrichment description</span>
@@ -375,6 +381,12 @@
 {#snippet reviewMerge()}
   <div class="stack">
     {#if canMerge}
+      <p class="hint">
+        Active and archived memories keep one copy of “{targetName}”. Merging permanently deletes
+        the replaced {sources.length === 1
+          ? filter + " and its description"
+          : filter + "s and their descriptions"}.
+      </p>
       <div>
         <h3 class="label">Replace</h3>
         {#each sources as source (source.id)}
@@ -392,12 +404,6 @@
         <strong>{targetName}</strong>
         <p class="hint">{(target?.description ?? description) || "No description"}</p>
       </div>
-      <p class="hint">
-        Active and archived memories keep one copy of “{targetName}”. This permanently deletes the
-        selected {sources.length === 1
-          ? filter + " and its description"
-          : filter + "s and their descriptions"}. This cannot be undone.
-      </p>
     {:else}
       <p role="alert">Your selection changed. Go back and choose the {filter}s again.</p>
     {/if}
