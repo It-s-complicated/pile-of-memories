@@ -282,3 +282,142 @@ test("keyboard Locate reveals and focuses the match, Clear and Escape return foc
   await page.keyboard.press("Escape");
   await expect(button(page, "New memory")).toBeFocused();
 });
+
+async function manage(page: Page, name: "Tags & topics" | "Living Themes") {
+  await signIn(page);
+  await button(page, "Board tools").click();
+  await button(page, name).click();
+  await expect(page.getByRole("dialog", { name })).toBeVisible();
+}
+
+test("review a merge, go back and keep one existing tag on every affected memory", async ({
+  page,
+}) => {
+  await manage(page, "Tags & topics");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
+  await review(page, "Tag catalog");
+  await button(page, "Merge tags").click();
+  const walks = dialog.getByRole("checkbox", { name: /Walks/ });
+  await walks.check();
+  const search = dialog.getByRole("searchbox", { name: "Find tags to replace" });
+  await search.fill("job");
+  await expect(walks).toBeHidden();
+  await dialog.getByRole("checkbox", { name: /Job/ }).check();
+  await search.clear();
+  await expect(walks).toBeChecked();
+  const target = dialog.getByRole("combobox", { name: "Merge into" });
+  await target.selectOption({ label: "Project" });
+  await button(page, "Review merge").click();
+  await expect(dialog).toContainText("Walks");
+  await expect(dialog).toContainText("Job");
+  await expect(dialog).toContainText("Project");
+  await expect(dialog).toContainText("archived");
+  await review(page, "Review tag merge");
+  await button(page, "Back").click();
+  await expect(target.getByRole("option", { selected: true })).toHaveText("Project");
+  await expect(walks).toBeChecked();
+  await button(page, "Review merge").click();
+  await button(page, "Merge tags").click();
+  await expect(dialog.getByRole("status")).toContainText("Project");
+  await expect(dialog.getByRole("button", { name: /^Walks$/i })).toHaveCount(0);
+  const snapshot = await (await page.request.get("/export")).json();
+  expect(snapshot.tags).not.toContain("Walks");
+  expect(snapshot.tags).not.toContain("Job");
+  for (const title of ["Lantern ferry", "Night market"]) {
+    expect(snapshot.memories).toContainEqual(expect.objectContaining({ title, tags: ["Project"] }));
+  }
+});
+
+test("compare a proposed update, keep the current theme and reopen it from the board", async ({
+  page,
+}) => {
+  await manage(page, "Living Themes");
+  const dialog = page.getByRole("dialog");
+  await button(page, "Review themes").click();
+  await expect(dialog).toContainText("OpenCode");
+  await button(page, "Request proposals").click();
+  await expect(dialog.getByRole("status")).toContainText("proposal");
+  await review(page, "Theme catalog");
+  await button(page, "After dark").click();
+  await expect(dialog).toContainText("another perspective");
+  await expect(dialog).toContainText("Added");
+  await review(page, "Compare theme update");
+  await button(page, "Keep current").click();
+  await expect(dialog).not.toContainText("another perspective");
+  await expect(dialog.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
+  await button(page, "Done").click();
+  await expect(dialog).toBeHidden();
+  await button(page, "Themes").click();
+  await button(page, "Read After dark").click();
+  await expect(dialog.getByRole("heading", { name: "After dark" })).toBeVisible();
+  await expect(dialog).not.toContainText("another perspective");
+  await button(page, "Show on board").click();
+  await button(page, "List").click();
+  await expect(page.getByRole("region", { name: "Memory list" }).getByRole("listitem")).toHaveCount(
+    2,
+  );
+});
+
+test.describe("Phone management", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  test("correct a duplicate name and move an assigned topic to tags", async ({ page }) => {
+    await manage(page, "Tags & topics");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /^Topics/ }).tap();
+    await dialog.getByRole("searchbox", { name: "Find topics" }).fill("sket");
+    await dialog.getByRole("button", { name: /^Sketches$/i }).tap();
+    const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+    await expect(name).toHaveValue("Sketches");
+    await name.fill("Walks");
+    await dialog.getByRole("combobox", { name: "Type" }).selectOption("tag");
+    const description = dialog.getByRole("textbox", { name: "Enrichment description" });
+    await description.fill("Hand-drawn maps and plans.");
+    await checkKeyboard(
+      page,
+      "Edit topic above keyboard",
+      button(page, "Cancel"),
+      button(page, "Save changes"),
+    );
+    await button(page, "Save changes").tap();
+    await expect(dialog.getByRole("alert")).toContainText("already exists");
+    await expect(description).toHaveValue("Hand-drawn maps and plans.");
+    await name.fill("Drawings");
+    await button(page, "Save changes").tap();
+    await expect(dialog.getByRole("button", { name: /^Drawings$/i })).toBeVisible();
+    const snapshot = await (await page.request.get("/export")).json();
+    expect(snapshot.memories).toContainEqual(
+      expect.objectContaining({ title: "Pocket tide map", tags: ["Drawings"], topics: [] }),
+    );
+  });
+
+  test("cite a memory in a new theme, recover from a failed save and read it again", async ({
+    page,
+    context,
+  }) => {
+    await manage(page, "Living Themes");
+    const dialog = page.getByRole("dialog");
+    await button(page, "New theme").tap();
+    await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour notes");
+    const body = dialog.getByRole("textbox", { name: /Synthesis/ });
+    await body.fill("A crossing at dusk.");
+    await dialog.getByRole("searchbox", { name: "Find memories" }).fill("ferry");
+    await button(page, "Cite Lantern ferry").tap();
+    await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
+    await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);
+    await review(page, "Select and cite a memory");
+    await context.setOffline(true);
+    await button(page, "Save theme").tap();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(body).toHaveValue(/Lantern ferry/);
+    await context.setOffline(false);
+    await button(page, "Save theme").tap();
+    await expect(dialog.getByRole("heading", { name: "Harbour notes" })).toBeVisible();
+    await expect(dialog.getByText("A crossing at dusk.", { exact: false })).toBeVisible();
+    await button(page, "All themes").tap();
+    await dialog.getByRole("searchbox", { name: "Find themes" }).fill("crossing");
+    await expect(button(page, "Harbour notes")).toBeVisible();
+    await expect(button(page, "After dark")).toHaveCount(0);
+  });
+});

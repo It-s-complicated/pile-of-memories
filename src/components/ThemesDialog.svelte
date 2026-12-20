@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Card } from "#lib/card.js";
-  import { showModal } from "#lib/dialog.js";
+  import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
   import { parseMarkdown } from "#lib/markdown.js";
   import {
@@ -11,6 +11,8 @@
   } from "#lib/themes.js";
   import { editTheme, reviewThemes } from "#lib/themes.remote.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import ManagerDialog from "./ManagerDialog.svelte";
+  import CatalogEntry from "./CatalogEntry.svelte";
 
   let {
     cards,
@@ -29,26 +31,66 @@
     onclose: () => void;
     onhighlight: (theme: Theme) => void;
   } = $props();
+
+  const formId = $props.id();
   let selected = $derived(themes.find((t) => t.id === selectedId));
   let byId = $derived(new Map(cards.map((c) => [c.id, c])));
   let draft = $state<ThemeDraft>();
   let original = $state.raw<Theme>();
+  let confirmation = $state<"delete" | "review">();
+  let deleting = $derived(confirmation === "delete" && selected);
+  let query = $state("");
+  let term = $derived(query.trim().toLowerCase());
+  let results = $derived(
+    themes.filter((theme) =>
+      [theme.title, theme.body, theme.pending?.title, theme.pending?.body].some((text) =>
+        text?.toLowerCase().includes(term),
+      ),
+    ),
+  );
   let search = $state("");
+  let linkedOnly = $state(false);
   let matches = $derived(
-    cards.filter((c) => c.title.toLowerCase().includes(search.trim().toLowerCase())),
+    cards.filter(
+      (c) =>
+        (!linkedOnly || draft?.cardIds.includes(c.id)) &&
+        c.title.toLowerCase().includes(search.trim().toLowerCase()),
+    ),
   );
   let message = $state("");
   let failure = $state("");
   let busy = $derived(!!editTheme.pending || !!reviewThemes.pending);
-  let dialog: HTMLDialogElement;
+  let suggestion = $derived(
+    selected?.pending ?? (selected?.status === "proposed" ? selected : null),
+  );
+  let stale = $derived(!!suggestion && !validProposalSources(suggestion, byId));
+  let accepting = $derived(original?.pending || original?.status === "proposed");
+
+  let title = $derived.by(() => {
+    if (draft) return original ? "Edit theme" : "New theme";
+    if (confirmation === "review") return "Request proposals";
+    if (!selected) return "Living Themes";
+    if (deleting) return "Delete theme";
+    return suggestion ? "Review proposal" : "Theme details";
+  });
 
   function select(id?: string) {
     draft = undefined;
+    confirmation = undefined;
     selectedId = id;
     failure = message = "";
-    dialog.scrollTop = 0;
   }
+
+  function back() {
+    if (draft) select(original?.id);
+    else if (deleting || confirmation === "review") {
+      confirmation = undefined;
+      failure = "";
+    } else onclose();
+  }
+
   function edit(theme?: Theme) {
+    confirmation = undefined;
     original = theme;
     const source = theme?.pending ?? theme;
     draft = source
@@ -58,34 +100,36 @@
           cardIds: source.cardIds.filter((id) => byId.has(id)),
         }
       : { title: "", body: "", cardIds: [] };
+    linkedOnly = false;
     failure = message = search = "";
-    dialog.scrollTop = 0;
   }
-  function toggleCard(id: string) {
-    if (!draft) return;
-    draft.cardIds = draft.cardIds.includes(id)
-      ? draft.cardIds.filter((value) => value !== id)
-      : [...draft.cardIds, id];
-  }
+
   function cite(card: Card) {
     if (!draft) return;
     if (!draft.cardIds.includes(card.id)) draft.cardIds.push(card.id);
     const title = card.title.replace(/[\\[\]]/g, "\\$&").replace(/\r?\n/g, " ");
     draft.body += `${draft.body ? " " : ""}[${title}](?memory=${card.id})`;
+    message = `Linked and cited “${card.title}”.`;
   }
+
   async function save(input: ThemeAction) {
-    failure = "";
+    if (busy) return;
+    failure = message = "";
     try {
       const id = await editTheme(input);
       select(input.action === "delete" ? undefined : id);
+      if (input.action === "delete") message = "Theme deleted. Its memories were kept.";
     } catch (e) {
       failure = getErrorMessage(e);
     }
   }
+
   async function review() {
     failure = message = "";
     try {
       const count = await reviewThemes();
+      confirmation = undefined;
+      if (count) query = "";
       message = count
         ? `${count} ${count === 1 ? "proposal" : "proposals"} ready for review.`
         : "No new changes to suggest.";
@@ -104,174 +148,288 @@
 
 {#snippet reading(version: ThemeDraft, label: string)}
   <article>
-    <header>
-      <p>{label}</p>
-      <h2>{version.title}</h2>
-    </header>
+    <p class="label">{label}</p>
+    <h3>{version.title}</h3>
     <div class="body"><MemoryMarkdown parsed={parseMarkdown(version.body)} /></div>
     {@render members(version.cardIds, "Linked memories")}
   </article>
 {/snippet}
 
-<dialog
-  bind:this={dialog}
-  class={["memory-dialog themes", { wide: !!selected?.pending && !draft }]}
-  aria-label="Living Themes"
-  {onclose}
-  {@attach showModal}
+{#snippet catalog()}
+  <div class="stack">
+    {#if loadError}
+      <p role="alert">Could not load themes. Reconnect on the board.</p>
+    {:else if !ready}
+      <p class="hint" role="status">Loading themes…</p>
+    {:else}
+      <label class="memory-field">
+        <span>Find themes</span>
+        <input type="search" bind:value={query} placeholder="Title or synthesis" />
+      </label>
+      {#each ["Review", "Active", "Hidden"] as status (status)}
+        {const group = $derived(
+          results.filter((t) =>
+            status === "Review"
+              ? t.pending || t.status === "proposed"
+              : !t.pending && t.status === status.toLowerCase(),
+          ),
+        )}
+        {#if group.length}
+          <section>
+            <h3 class="label">{status} · {group.length}</h3>
+            {#each group as theme (theme.id)}
+              <CatalogEntry
+                name={theme.title}
+                count={theme.cardIds.length}
+                description={theme.pending
+                  ? "Proposed update"
+                  : theme.status === "proposed"
+                    ? "New proposal"
+                    : undefined}
+                disabled={busy}
+                onclick={() => select(theme.id)}
+              />
+            {/each}
+          </section>
+        {/if}
+      {/each}
+      {#if !results.length}
+        <p class="hint">
+          {term
+            ? "No themes match this search."
+            : "Create a theme to connect memories with a short essay, or review suggestions from your board."}
+        </p>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet details(theme: Theme)}
+  <div class="stack">
+    {#if theme.pending}
+      {const proposed = $derived(theme.pending)}
+      <div class="comparison">
+        <div>
+          {@render reading(theme, "Current")}
+          {@render members(
+            theme.cardIds.filter((id) => !proposed.cardIds.includes(id)),
+            "Removed",
+          )}
+        </div>
+        <div>
+          {@render reading(
+            proposed,
+            "Proposed · " + new Date(proposed.proposedAt).toLocaleDateString("de-DE"),
+          )}
+          {@render members(
+            proposed.cardIds.filter((id) => !theme.cardIds.includes(id)),
+            "Added",
+          )}
+        </div>
+      </div>
+      <p class="hint">
+        Keep current dismisses the update. Keep both creates a separate theme. Accept replaces the
+        current version.
+      </p>
+    {:else}
+      {@render reading(
+        theme,
+        theme.status === "proposed"
+          ? "New proposal"
+          : theme.status === "hidden"
+            ? "Hidden theme"
+            : "Active theme",
+      )}
+    {/if}
+    {#if stale}
+      <p role="alert">
+        A proposed source is no longer linked or available. Edit the proposal to update its
+        citations and memories before saving.
+      </p>
+    {/if}
+    <div class="tools">
+      <button
+        type="button"
+        class="danger-button"
+        disabled={busy}
+        onclick={() => {
+          failure = "";
+          confirmation = "delete";
+        }}
+      >
+        Delete
+      </button>
+      <button
+        type="button"
+        class="secondary-button"
+        disabled={busy}
+        onclick={() =>
+          void save({
+            id: theme.id,
+            updatedAt: theme.updatedAt,
+            action: theme.status === "hidden" ? "unhide" : "hide",
+          })}
+      >
+        {theme.status === "hidden" ? "Unhide" : "Hide"}
+      </button>
+      {#if theme.status === "active" && theme.cardIds.length}
+        <button
+          type="button"
+          class="tool-button show"
+          title="Replace filters and show this theme on the board"
+          disabled={busy}
+          onclick={() => onhighlight(theme)}
+        >
+          Show on board
+        </button>
+      {/if}
+    </div>
+    {#if theme.pending}<p class="hint">
+        Hiding this theme also dismisses the proposed update.
+      </p>{/if}
+  </div>
+{/snippet}
+
+{#snippet writing(version: ThemeDraft)}
+  <label class="memory-field">
+    <span>Title</span><input required bind:value={version.title} disabled={busy} />
+  </label>
+  <label class="memory-field">
+    <span>Synthesis · Markdown</span><textarea rows="6" bind:value={version.body} disabled={busy}
+    ></textarea>
+  </label>
+{/snippet}
+
+{#snippet links(version: ThemeDraft)}
+  <fieldset disabled={busy}>
+    <legend>Linked memories · {version.cardIds.length}</legend>
+    <p class="hint">
+      Select memories to link them. Cite also inserts a Markdown link at the end of the synthesis.
+    </p>
+    <label class="memory-field">
+      <input
+        type="search"
+        aria-label="Find memories"
+        placeholder="Find by title"
+        bind:value={search}
+      />
+    </label>
+    <label class="choice">
+      <input type="checkbox" bind:checked={linkedOnly} />
+      Linked only
+    </label>
+    <div class="choices">
+      {#each matches as card (card.id)}
+        <div class="row">
+          <label class="choice">
+            <input
+              type="checkbox"
+              checked={version.cardIds.includes(card.id)}
+              onchange={() => {
+                version.cardIds = toggled(version.cardIds, card.id);
+                message = "";
+              }}
+            />
+            {card.title}
+          </label>
+          <button
+            type="button"
+            class="secondary-button"
+            aria-label={`Cite ${card.title}`}
+            onclick={() => cite(card)}
+          >
+            Cite
+          </button>
+        </div>
+      {:else}
+        <p class="hint">No matching memories.</p>
+      {/each}
+    </div>
+  </fieldset>
+{/snippet}
+
+<ManagerDialog
+  section={draft || selected || confirmation ? "Living Themes" : "Board tools"}
+  {title}
+  {busy}
+  {message}
+  {failure}
+  oncancel={back}
+  done={!draft && !deleting && confirmation !== "review"}
+  wide={!!selected?.pending && !draft && !confirmation}
 >
-  <form
-    method="dialog"
-    onsubmit={(e) => {
-      e.preventDefault();
-      if (draft && !busy && draft.title.trim())
+  {#if draft}
+    <form
+      class="stack"
+      id={formId}
+      onsubmit={(e) => {
+        e.preventDefault();
+        if (!draft?.title.trim()) return;
         void save(
           original
             ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
             : { action: "create", draft },
         );
-    }}
-  >
+      }}
+    >
+      {@render writing(draft)}
+      {@render links(draft)}
+    </form>
+  {:else if confirmation === "review"}
+    <div class="stack">
+      <strong>Ask OpenCode to suggest new themes and updates?</strong>
+      <p class="hint">
+        This sends {cards.length} active {cards.length === 1 ? "memory" : "memories"}, existing
+        themes and link decisions to OpenCode. You can compare and edit each proposal before
+        accepting it.
+      </p>
+    </div>
+  {:else if deleting}
+    <p class="hint">Delete “{deleting.title}” permanently? Its memories will stay on the board.</p>
+  {:else if selected}
+    {@render details(selected)}
+  {:else}
+    {@render catalog()}
+  {/if}
+
+  {#snippet actions()}
     {#if draft}
-      <header>
-        <p>Living Themes</p>
-        <h2>{original ? "Edit theme" : "New theme"}</h2>
-      </header>
-      <label class="memory-field">
-        <span>Title</span><input required bind:value={draft.title} />
-      </label>
-      <label class="memory-field">
-        <span>Synthesis · Markdown</span><textarea rows="7" bind:value={draft.body}></textarea>
-      </label>
-      <fieldset>
-        <legend>Linked memories · {draft.cardIds.length}</legend>
-        <label class="memory-field">
-          <input
-            type="search"
-            aria-label="Find memories"
-            placeholder="Find by title"
-            bind:value={search}
-          />
-        </label>
-        <div class="choices">
-          {#each matches as card (card.id)}
-            <div class="row">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={draft.cardIds.includes(card.id)}
-                  onchange={() => toggleCard(card.id)}
-                />
-                {card.title}
-              </label>
-              <button
-                type="button"
-                class="secondary-button"
-                aria-label={`Cite ${card.title}`}
-                onclick={() => cite(card)}
-              >
-                Cite
-              </button>
-            </div>
-          {:else}
-            <p>No matching memories.</p>
-          {/each}
-        </div>
-      </fieldset>
-      <footer>
-        {@render notice()}
-        <button
-          type="button"
-          class="secondary-button"
-          disabled={busy}
-          onclick={() => select(original?.id)}
-        >
-          Cancel
-        </button>
-        <button type="submit" class="card-button" disabled={busy || !draft.title.trim()}>
-          {original?.pending || original?.status === "proposed" ? "Accept & save" : "Save theme"}
-        </button>
-      </footer>
+      <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>
+      <button
+        type="submit"
+        form={formId}
+        class="card-button"
+        disabled={busy || !draft.title.trim()}
+      >
+        {busy ? "Saving…" : accepting ? "Accept & save" : "Save theme"}
+      </button>
+    {:else if confirmation === "review"}
+      <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>
+      <button
+        type="button"
+        class="card-button"
+        disabled={busy || !ready || loadError || !cards.length}
+        onclick={review}
+      >
+        {reviewThemes.pending ? "Reviewing…" : "Request proposals"}
+      </button>
     {:else if selected}
-      {@const theme = selected}
-      {@const suggestion = theme.pending ?? (theme.status === "proposed" ? theme : null)}
-      {@const stale = suggestion && !validProposalSources(suggestion, byId)}
-      {@const target = { id: theme.id, updatedAt: theme.updatedAt }}
-      <div class="row">
-        <button type="button" class="tool-button" onclick={() => select()}>All themes</button>
-        {#if theme.status === "active" && theme.cardIds.length}
-          <button
-            type="button"
-            class="secondary-button"
-            aria-label="Show only this theme on board"
-            title="Replace filters and show this theme on the board"
-            onclick={() => onhighlight(theme)}
-          >
-            Show on board
-          </button>
-        {/if}
-      </div>
-      {#if theme.pending}
-        {@const proposed = theme.pending}
-        <div class="comparison">
-          {@render reading(theme, "Current")}
-          {@render reading(
-            proposed,
-            "Proposed · " + new Date(proposed.proposedAt).toLocaleDateString("de-DE"),
-          )}
-        </div>
-        <div class="comparison">
-          <div>
-            {@render members(
-              theme.cardIds.filter((id) => !proposed.cardIds.includes(id)),
-              "Removed",
-            )}
-          </div>
-          <div>
-            {@render members(
-              proposed.cardIds.filter((id) => !theme.cardIds.includes(id)),
-              "Added",
-            )}
-          </div>
-        </div>
-      {:else}
-        {@render reading(
-          theme,
-          theme.status === "proposed"
-            ? "New proposal"
-            : theme.status === "hidden"
-              ? "Hidden theme"
-              : "Living Themes",
-        )}
-      {/if}
-      <div class="row">
+      {const theme = $derived(selected)}
+      {const target = $derived({ id: theme.id, updatedAt: theme.updatedAt })}
+      {#if confirmation === "delete"}
+        <button type="button" class="secondary-button" disabled={busy} onclick={back}>Back</button>
         <button
           type="button"
           class="danger-button"
           disabled={busy}
-          onclick={() => {
-            if (confirm("Delete this theme? Its memories will stay on the board."))
-              void save({ ...target, action: "delete" });
-          }}
+          onclick={() => void save({ ...target, action: "delete" })}
         >
-          Delete
+          Delete permanently
         </button>
-        <button
-          type="button"
-          class="secondary-button"
-          disabled={busy}
-          onclick={() =>
-            void save({ ...target, action: theme.status === "hidden" ? "unhide" : "hide" })}
-        >
-          {theme.status === "hidden" ? "Unhide" : "Hide"}
+      {:else}
+        <button type="button" class="tool-button all" disabled={busy} onclick={() => select()}>
+          All themes
         </button>
-      </div>
-      <footer>
-        {@render notice()}
-        {#if stale}<span role="alert">
-            A proposed source is no longer linked or available. Edit the proposal to update its
-            citations and memories before saving.
-          </span>{/if}
         {#if theme.pending}
           <button
             type="button"
@@ -284,145 +442,100 @@
           <button
             type="button"
             class="secondary-button"
-            disabled={busy || !!stale}
+            disabled={busy || stale}
             onclick={() => void save({ ...target, action: "split" })}
           >
             Keep both
           </button>
         {/if}
-        <button type="button" class="secondary-button" disabled={busy} onclick={() => edit(theme)}>
+        <button
+          type="button"
+          class={suggestion ? "secondary-button" : "card-button"}
+          disabled={busy}
+          onclick={() => edit(theme)}
+        >
           {theme.pending ? "Edit & save" : "Edit"}
         </button>
-        {#if theme.pending || theme.status === "proposed"}
+        {#if suggestion}
           <button
             type="button"
             class="card-button"
-            disabled={busy || !!stale}
+            disabled={busy || stale}
             onclick={() => void save({ ...target, action: "accept" })}
           >
             Accept
           </button>
-        {:else}
-          <button type="button" class="card-button" onclick={onclose}>Done</button>
         {/if}
-      </footer>
-    {:else}
-      <header>
-        <p>Memory board</p>
-        <h2>Living Themes</h2>
-      </header>
-      {#if loadError}<p role="alert">Could not load themes. Reconnect on the board.</p>
-      {:else if !ready}<p>Loading themes…</p>
-      {:else}
-        {#if !themes.length}<p>
-            Connect memories with a short essay. Create a theme yourself or review suggestions from
-            the whole pile.
-          </p>{/if}
-        {#each ["proposed", "active", "hidden"] as status (status)}
-          {@const group = themes.filter((t) => t.status === status)}
-          {#if group.length}
-            <section>
-              <h3 class="label">
-                {status === "proposed" ? "New proposals" : status} · {group.length}
-              </h3>
-              {#each group as theme (theme.id)}
-                <button class="row entry" type="button" onclick={() => select(theme.id)}>
-                  <strong>{theme.title}</strong>
-                  <span>
-                    {theme.pending ? "Update · " : ""}{theme.cardIds.length}
-                    {theme.cardIds.length === 1 ? "memory" : "memories"}
-                  </span>
-                </button>
-              {/each}
-            </section>
-          {/if}
-        {/each}
-        <small>
-          Review sends active memories, themes and link decisions to OpenCode. You decide what to
-          apply.
-        </small>
       {/if}
-      <footer>
-        {@render notice()}
-        <button type="button" class="secondary-button" onclick={onclose}>Done</button>
-        <button
-          type="button"
-          class="secondary-button"
-          disabled={busy || !ready || !cards.length}
-          onclick={() => void review()}
-        >
-          {reviewThemes.pending ? "Reviewing…" : "Review themes"}
-        </button>
-        <button type="button" class="card-button" disabled={busy} onclick={() => edit()}>
-          New theme
-        </button>
-      </footer>
+    {:else}
+      <button
+        type="button"
+        class="secondary-button"
+        disabled={busy || !ready || loadError || !cards.length}
+        onclick={() => {
+          message = failure = "";
+          confirmation = "review";
+        }}
+      >
+        Review themes
+      </button>
+      <button
+        type="button"
+        class="card-button"
+        disabled={busy || !ready || loadError}
+        onclick={() => edit()}
+      >
+        New theme
+      </button>
     {/if}
-  </form>
-</dialog>
-
-{#snippet notice()}
-  {#if failure}<span role="alert">{failure}</span>{:else if message}<span role="status">
-      {message}
-    </span>{/if}
-{/snippet}
+  {/snippet}
+</ManagerDialog>
 
 <style>
-  .themes {
-    width: min(42rem, calc(100vw - 2rem));
-    overflow-wrap: anywhere;
-  }
-  .themes.wide {
-    width: min(64rem, calc(100vw - 2rem));
-  }
-  .themes form {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .comparison {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1.5rem;
   }
+
   .comparison > :last-child {
     border-left: 1px solid var(--hairline);
     padding-left: 1.5rem;
   }
-  .choices {
-    max-height: 30dvh;
-    overflow: auto;
-  }
+
+  .tools,
   .row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.6rem;
+  }
+
+  .tools {
+    flex-wrap: wrap;
+    border-top: 1px solid var(--hairline);
+    padding-top: 1rem;
+  }
+
+  .show {
+    margin-left: auto;
+  }
+  .all {
+    margin-right: auto;
+  }
+
+  .row {
+    border-top: 1px solid var(--hairline);
     padding-block: 0.35rem;
   }
+
   .row label {
     flex: 1;
-    cursor: pointer;
   }
-  .entry {
-    width: 100%;
-    text-align: left;
-    min-height: 44px;
-    background: transparent;
-    border: 0;
-    border-top: 1px solid var(--hairline);
-    cursor: pointer;
-    color: inherit;
+
+  fieldset .memory-field {
+    margin-top: 0.75rem;
   }
-  .entry:hover {
-    background: var(--ink-tint);
-  }
-  .entry span,
-  small {
-    font-size: 0.84rem;
-    color: var(--muted);
-  }
-  .entry span {
-    flex-shrink: 0;
-  }
+
   .body {
     line-height: 1.6;
   }
@@ -432,20 +545,24 @@
   .body :global(pre) {
     overflow: auto;
   }
+
   a {
     display: block;
     color: var(--theme-ink);
-    padding-block: 0.25rem;
+    padding-block: 0.35rem;
   }
+
+  h3,
   .label {
-    margin: 0.65rem 0;
+    margin: 0 0 0.6rem;
   }
-  footer span {
-    width: 100%;
+  h4.label {
+    margin-top: 1rem;
   }
   [role="alert"] {
     color: var(--danger);
   }
+
   @media (max-width: 640px) {
     .comparison {
       grid-template-columns: 1fr;
