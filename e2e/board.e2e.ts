@@ -447,6 +447,7 @@ test.describe("Phone management", () => {
     await expect(dialog.getByRole("alert")).toContainText("already exists");
     await expect(description).toHaveValue("Hand-drawn maps and plans.");
     await name.fill("Drawings");
+    await expect(dialog.getByRole("alert")).toBeHidden();
     await button(page, "Review changes").tap();
     await expect(dialog).toContainText("Updated tag");
     await review(page, "Review topic conversion");
