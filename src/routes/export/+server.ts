@@ -1,8 +1,9 @@
+import type { RequestHandler } from "./$types";
 import { error } from "@sveltejs/kit";
 import { getBoardSnapshot } from "#lib/server/database.js";
 import { requirePrivateBoard } from "#lib/server/private-board.js";
 
-export async function GET(): Promise<Response> {
+export const GET = (async () => {
   requirePrivateBoard();
 
   let snapshot;
@@ -42,4 +43,4 @@ export async function GET(): Promise<Response> {
       },
     },
   );
-}
+}) satisfies RequestHandler;

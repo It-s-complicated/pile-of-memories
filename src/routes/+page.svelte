@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { PageData } from "./$types";
+  import type { PageProps } from "./$types";
   import { initializeCaptureHistory } from "#lib/capture-navigation.js";
   import { createAccountControls } from "#lib/account-controls.svelte.js";
   import App from "../App.svelte";
   import BoardNotice from "../components/BoardNotice.svelte";
 
-  let { data }: { data: PageData } = $props();
+  let { data }: PageProps = $props();
   let boardView = $state<App>();
   let initialized = $state(false);
   const account = createAccountControls(async () => {

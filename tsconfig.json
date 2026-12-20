@@ -6,6 +6,14 @@
     "types": ["node", "vite-plus/client", "$app/types"],
     "sourceMap": true
   },
+  "files": ["oxlint-svelte.d.ts"],
   "exclude": ["build", "dist", ".svelte-kit"],
-  "include": ["src", "scripts", "drizzle.config.ts", "e2e", "playwright.config.ts"]
+  "include": [
+    "src",
+    "scripts",
+    "drizzle.config.ts",
+    "e2e",
+    "playwright.config.ts",
+    "vite.config.ts"
+  ]
 }
