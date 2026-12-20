@@ -499,3 +499,34 @@ The SQLite tests create temporary databases. To exercise the one-time importer t
 **fresh disposable** PostgreSQL 18 Alpine container as in [.github/workflows/container.yml](.github/workflows/container.yml).
 Set `IMPORT_TEST_PORT` to its loopback port for one test run. The test only uses the fixed
 fixture credentials and empty `memories_import_test` database, not the application's environment.
+
+#### Generated board checks
+
+`pnpm exec vp test run` includes the [TanStack Oracles](https://tanstack.com/oracles/latest/docs/intro)
+checks in `*.property.test.ts`. After loading `.env.mock` above, run just these checks or explore
+more inputs with a seed you can share.
+
+```sh
+pnpm exec vp run test:oracles
+ORACLE_SEED=314159 ORACLE_RUNS_MULTIPLIER=3 pnpm exec vp run test:oracles
+```
+
+Each property checks an observable rule against a known example or an independent model.
+Every run combines seed 42, a fresh seed and targeted inputs such as overlapping themes or a
+retry after an edit. The tests use fictional memories and disposable SQLite files. They cover
+shared links, filter persistence, placement, save receipts and owner decisions across archive
+and restore. Browser layout and physical phone behavior still need separate checks.
+
+On failure, save the counterexample and copy the printed `Replay` command, including the path
+and unit, from the repository root. Rerun it after the fix with the same lockfile. Add the
+smallest failing history to that property's `fixed` cases to keep the regression covered.
+
+To audit a rule, try deliberate source mutations outside the normal test run.
+
+```sh
+pnpm exec oracle-gaps --package . --source src/lib/shared-memory.ts --seed 42 --contexts 3 --no-store
+```
+
+Read the linked `summary.md` for surviving changes, crashes and functions without an owner.
+The tool can finish successfully with gaps. A kill counts only when a property rejects the
+changed behavior on a reproducible run.
