@@ -7,13 +7,19 @@
 
   const board = getBoardControls();
   const filters = board.filters;
+  let filterButton: HTMLButtonElement;
+
+  function clearFilters() {
+    filters.reset();
+    filterButton.focus();
+  }
 </script>
 
 <div class={["control-panel navigation", { list: board.listOpen && !board.splitList }]}>
   <div class="identity">
     <div>
       <h1>Pile of Memories</h1>
-      <p role="status">
+      <p role="status" aria-live={filters.search ? "off" : "polite"}>
         {filters.count ? `${filters.results.length} of ${board.activeCards.length}` : board.activeCards.length}
         {board.activeCards.length === 1 ? "memory" : "memories"}
         {#if !board.browseMode && !board.listOpen} · Arrange mode{/if}
@@ -23,7 +29,7 @@
   </div>
   <div class="actions">
     <ViewSwitch />
-    <FilterMenu />
+    <FilterMenu bind:trigger={filterButton} />
     <ThemeMenu />
   </div>
   {#if filters.count}
@@ -32,7 +38,7 @@
       {#if (!board.listOpen || board.splitList) && filters.results.length}
         <button type="button" class="tool-button" aria-label="Fit matching memories" title="Fit matching memories" onclick={board.fitResults}>Fit</button>
       {/if}
-      <button type="button" class="tool-button" aria-label="Clear filters" onclick={() => filters.reset()}>Clear</button>
+      <button type="button" class="tool-button" aria-label="Clear filters" onclick={clearFilters}>Clear</button>
     </div>
   {/if}
 </div>
@@ -123,7 +129,7 @@
     .actions > :global(button) {
       min-width: 44px;
       padding-inline: 0.35rem;
-      font-size: 0.85rem;
+      font-size: 0.86rem;
     }
   }
 

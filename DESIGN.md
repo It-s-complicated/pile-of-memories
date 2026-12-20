@@ -11,7 +11,25 @@ colors:
   hairline: "color-mix(in oklch, var(--theme-ink) 20%, var(--paper))"
   ink-tint: "color-mix(in oklch, var(--theme-ink) 9%, var(--paper))"
   danger: "#a04032"
+  field: "#ffffff"
+  overlay: "rgb(23 24 26 / 45%)"
 typography:
+  section:
+    fontFamily: "'Archivo Variable', ui-sans-serif, system-ui, sans-serif"
+    fontSize: "1.25rem"
+    fontWeight: 600
+  control:
+    fontFamily: "'Archivo Variable', ui-sans-serif, system-ui, sans-serif"
+    fontSize: "0.9rem"
+    fontWeight: 550
+  status:
+    fontFamily: "'Cutive Mono', ui-monospace, monospace"
+    fontSize: "0.8rem"
+    fontWeight: 400
+  list-label:
+    fontFamily: "'Cutive Mono', ui-monospace, monospace"
+    fontSize: "0.72rem"
+    fontWeight: 400
   title:
     fontFamily: "'Archivo Variable', ui-sans-serif, system-ui, sans-serif"
     fontSize: "1.05rem"
@@ -200,8 +218,11 @@ modern grotesque.
 
 ### Hierarchy
 
-- **Title:** slip and memory read/edit headings use the frontmatter title role.
-  List and capture headings use weight 600. Controls use Archivo for legibility.
+- **Section headings** use Archivo at 1.25rem and weight 600 in capture, theme
+  selection and list headers. Narrow list headers use the title size.
+- **Titles** on slips and memory headings use the 1.05rem title role.
+- **Controls** use Archivo at 0.9rem. Compact controls use the body size.
+  Status counts use 0.8rem mono and list metadata uses 0.72rem mono.
 - **Body:** compact Markdown in cards and the list uses the body role; list
   prose is capped at 75ch. The read dialog uses the larger reading role.
 - **Label** (400, 0.64–0.68rem, +0.08–0.18em, uppercase, Cutive Mono): all
@@ -318,7 +339,7 @@ capture button is the only circular control. All other actions use 3px corners.
   uppercase, with the same label padding and corners.
 - **Editor:** removable selected tags retain those color roles with tighter
   padding (0.15rem 0.3rem 0.15rem 0.45rem), a native datalist input, and Add.
-- **List:** tags use 0.25rem 0.4rem padding and 0.65rem mono type.
+- **List** tags use 0.25rem 0.4rem padding and the 0.72rem mono list label size.
 
 ### Inputs / Fields
 

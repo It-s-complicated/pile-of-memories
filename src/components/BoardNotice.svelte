@@ -41,6 +41,11 @@
     transform: translateX(-50%);
   }
 
+  :global(.split) .status-pill {
+    left: calc((100% - var(--catalog-width)) / 2);
+    max-width: min(32rem, calc(100% - var(--catalog-width) - 2rem));
+  }
+
   .status-pill[role="alert"] {
     border-color: color-mix(in oklch, var(--danger) 45%, var(--paper));
     color: var(--danger);

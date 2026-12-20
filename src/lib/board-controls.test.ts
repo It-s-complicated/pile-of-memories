@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { Card, CaptureInput } from "./card";
+import { cardToMemoryNode } from "./scene";
 import { getNodesBounds, getViewportForBounds } from "@xyflow/svelte";
 
 const { cards, themes, labels, local, capture, move } = vi.hoisted(() => {
@@ -37,6 +38,16 @@ vi.mock("./card-collection", () => ({
 vi.mock("$app/state", () => ({ page: { url: new URL("https://memories.example.com") } }));
 vi.mock("@tanstack/svelte-db", () => ({
   useLiveQuery: () => local,
+}));
+// Node resolves Svelte's server MediaQuery, which ignores window.matchMedia.
+vi.mock("svelte/reactivity", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("svelte/reactivity")>()),
+  MediaQuery: class {
+    constructor(query: string) {
+      this.current = globalThis.window?.matchMedia(query).matches ?? false;
+    }
+    current: boolean;
+  },
 }));
 
 import { BoardState } from "./board-controls.svelte";
@@ -222,9 +233,44 @@ it("keeps the chosen memory in view when a capture from List publishes later", a
   await board.addMemory({ id: incoming.id, body: incoming.body });
   board.locateMemory(chosen);
   local.data = [chosen, incoming];
+  board.nodes = local.data.map(cardToMemoryNode);
   measure(board);
   board.revealCapture();
   expectVisible(board, chosen);
+});
+
+it("keeps a wide catalog open while locating, fitting, and revealing a new memory", async () => {
+  vi.stubGlobal("window", {
+    matchMedia: (query: string) => ({ matches: query.includes("min-width") }),
+  });
+  const chosen = memory("chosen", 2600);
+  const incoming = memory("incoming", -2500);
+  local.data = [chosen];
+  const { board } = withViewport();
+  measure(board);
+  expect(board.browseMode).toBe(false);
+  board.openList();
+  expect(board.browseMode).toBe(true);
+  board.locateMemory(chosen);
+  expectVisible(board, chosen);
+  expect(board.listOpen).toBe(true);
+  await board.addMemory({ id: incoming.id, body: incoming.body });
+  local.data = [chosen, incoming];
+  board.nodes = local.data.map(cardToMemoryNode);
+  measure(board);
+  board.revealCapture();
+  expectVisible(board, incoming);
+  expect(board.listOpen).toBe(true);
+  board.fitResults();
+  for (const card of local.data) {
+    const { x, zoom } = board.viewport;
+    expect(x + card.position.x * zoom).toBeGreaterThanOrEqual(0);
+    expect(x + (card.position.x + 320) * zoom).toBeLessThanOrEqual(board.canvasWidth);
+  }
+  expect(board.listOpen).toBe(true);
+  board.closeList();
+  expect(board.browseMode).toBe(false);
+  expect(move).not.toHaveBeenCalled();
 });
 
 it("invalidates overlapping previews and reveals the newly published card only after Cancel", async () => {

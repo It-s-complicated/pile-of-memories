@@ -62,13 +62,13 @@
   h2 {
     margin: 0;
     font-weight: 600;
-    font-size: 1.15rem;
+    font-size: 1.25rem;
   }
 
   p {
     margin: 0.4rem 0 0.75rem;
     color: var(--muted);
-    font-size: 0.88rem;
+    font-size: 0.9rem;
     line-height: 1.45;
   }
 

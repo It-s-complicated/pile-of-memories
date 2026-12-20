@@ -12,6 +12,7 @@
 
   const board = getBoardControls();
   const filters = board.filters;
+  let search: HTMLInputElement;
 
   async function locate(card: Card) {
     board.locateMemory(card);
@@ -25,7 +26,7 @@
   <header>
     <h2>Memory list</h2>
     <label class="memory-field">
-      <input type="search" aria-label="Search memories" placeholder="Search title, text, tag or topic" bind:value={filters.search} />
+      <input bind:this={search} type="search" aria-label="Search memories" placeholder="Search title, text, tag or topic" bind:value={filters.search} />
     </label>
     <label class="memory-field">
       <select aria-label="Sort memories" value={filters.settings.sort} onchange={(e) => filters.update({sort: e.currentTarget.value as MemoryListSettings["sort"]})}>
@@ -83,7 +84,10 @@
                     <span class="label">Filter by theme</span>
                     {#each memberships as theme (theme.id)}
                       <button type="button" class="tool-button" aria-pressed={filters.settings.themeIds.includes(theme.id)}
-                        onclick={() => filters.toggleTheme(theme.id)}>{theme.title}</button>
+                        onclick={(event) => {
+                          filters.toggleTheme(theme.id);
+                          if (!event.detail && filters.matchIds?.has(card.id) === false) search.focus();
+                        }}>{theme.title}</button>
                     {/each}
                   </div>
                 {/if}
@@ -99,7 +103,10 @@
     <div class="empty-list">
       {#if board.activeCards.length}
         <p>No memories match your search or filters.</p>
-        <button type="button" class="secondary-button" onclick={() => filters.reset()}>Show all memories</button>
+        <button type="button" class="secondary-button" onclick={(event) => {
+          filters.reset();
+          if (!event.detail) search.focus();
+        }}>Show all memories</button>
       {:else}
         <p>No memories yet. Use the + button to add one.</p>
       {/if}
@@ -132,7 +139,7 @@
   h2 {
     margin: 0;
     font-weight: 600;
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     letter-spacing: -0.02em;
   }
 
@@ -345,7 +352,7 @@
     }
 
     h2 {
-      font-size: 1.1rem;
+      font-size: 1.05rem;
     }
   }
 

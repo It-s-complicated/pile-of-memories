@@ -1,14 +1,18 @@
 <script lang="ts">
   import { getBoardControls } from "#lib/board-controls.svelte.js";
   import { cardKindLabels, cardKindSchema } from "#lib/card.js";
+  import { fitKeyboard } from "#lib/dialog.js";
   import { toggled } from "#lib/memory-filters.svelte.js";
 
+  let { trigger = $bindable() }: { trigger?: HTMLButtonElement } = $props();
   const board = getBoardControls();
   const filters = board.filters;
   const id = $props.id();
+  let showResults: HTMLButtonElement;
+  let open = $state(false);
 </script>
 
-<button type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories || (!board.activeCards.length && !filters.count)}>
+<button bind:this={trigger} type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories || (!board.activeCards.length && !filters.count)}>
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
     <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
     <circle cx="9" cy="7" r="3" />
@@ -17,7 +21,10 @@
   Filters
 </button>
 
-<form {id} class="control-panel choices-panel" popover="auto" aria-label="Filter memories" onsubmit={(event) => {
+<form {id} class="control-panel choices-panel" popover="auto" aria-label="Filter memories"
+  ontoggle={(event) => (open = event.newState === "open")}
+  {@attach open && !board.listOpen ? fitKeyboard : undefined}
+  onsubmit={(event) => {
     event.preventDefault();
     event.currentTarget.hidePopover();
   }}>
@@ -55,7 +62,10 @@
         <legend>Selected themes</legend>
         {#each filters.themes as theme (theme.id)}
           <label>
-            <input type="checkbox" checked onchange={() => filters.toggleTheme(theme.id)} />
+            <input type="checkbox" checked onchange={() => {
+              filters.toggleTheme(theme.id);
+              showResults.focus();
+            }} />
             {theme.title}
           </label>
         {/each}
@@ -63,8 +73,11 @@
     {/if}
   </div>
   <footer>
-    <button type="button" class="tool-button" disabled={!filters.count} onclick={() => filters.reset()}>Clear all</button>
-    <button type="submit" class="card-button">Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}</button>
+    <button type="button" class="tool-button" disabled={!filters.count} onclick={() => {
+      filters.reset();
+      showResults.focus();
+    }}>Clear all</button>
+    <button bind:this={showResults} type="submit" class="card-button">Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}</button>
   </footer>
 </form>
 
@@ -103,7 +116,7 @@
     box-sizing: border-box;
     border: 1px solid var(--hairline);
     border-radius: 3px;
-    font-size: 0.875rem;
+    font-size: 0.86rem;
     overflow-wrap: anywhere;
     cursor: pointer;
   }
