@@ -18,6 +18,7 @@
 
   let {
     cards,
+    cardsReady,
     themes,
     ready,
     loadError,
@@ -26,6 +27,7 @@
     onhighlight,
   }: {
     cards: Card[];
+    cardsReady: boolean;
     themes: Theme[];
     ready: boolean;
     loadError: boolean;
@@ -113,7 +115,11 @@
       ? {
           title: source.title,
           body: source.body,
-          cardIds: source.cardIds.filter((id) => byId.has(id)),
+          // Saved themes already carry active memberships. Only a pending proposal
+          // can still reference a source that was archived or removed.
+          cardIds: theme?.pending
+            ? source.cardIds.filter((id) => byId.has(id))
+            : [...source.cardIds],
         }
       : { title: "", body: "", cardIds: [] };
     linkedOnly = false;
@@ -271,7 +277,11 @@
             : "Active theme",
       )}
     {/if}
-    {#if stale}
+    {#if suggestion && !cardsReady}
+      <p class="hint" role="status">
+        Waiting for the latest memories before reviewing this proposal…
+      </p>
+    {:else if stale}
       <p role="alert">
         A proposed source is no longer linked or available. Edit the proposal to update its
         citations and memories before saving.
@@ -478,7 +488,7 @@
         <button
           type="button"
           class="secondary-button"
-          disabled={busy || stale}
+          disabled={busy || !cardsReady || stale}
           onclick={() => void save({ ...target, action: "split" })}
         >
           Keep both
@@ -487,7 +497,7 @@
       <button
         type="button"
         class={suggestion ? "secondary-button" : "card-button"}
-        disabled={busy}
+        disabled={busy || (!!theme.pending && !cardsReady)}
         onclick={() => edit(theme)}
       >
         {theme.pending ? "Edit & save" : "Edit"}
@@ -496,7 +506,7 @@
         <button
           type="button"
           class="card-button"
-          disabled={busy || stale}
+          disabled={busy || !cardsReady || stale}
           onclick={() => void save({ ...target, action: "accept" })}
         >
           Accept
