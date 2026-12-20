@@ -511,22 +511,31 @@ pnpm exec vp run test:oracles
 ORACLE_SEED=314159 ORACLE_RUNS_MULTIPLIER=3 pnpm exec vp run test:oracles
 ```
 
-Each property checks an observable rule against a known example or an independent model.
-Every run combines seed 42, a fresh seed and targeted inputs such as overlapping themes or a
-retry after an edit. The tests use fictional memories and disposable SQLite files. They cover
-shared links, filter persistence, placement, save receipts and owner decisions across archive
-and restore. Browser layout and physical phone behavior still need separate checks.
+The [Container workflow](.github/workflows/container.yml) runs these checks with the other tests.
+Each property combines seed 42, a fresh seed and targeted histories. They cover phone shares,
+overlapping filters, placement, save receipts, worker recovery and owner decisions. They use
+fictional memories, disposable SQLite files and a controlled clock for retry deadlines.
+[Browser checks](#browser-checks) cover the UI journeys separately.
 
-On failure, save the counterexample and copy the printed `Replay` command, including the path
-and unit, from the repository root. Rerun it after the fix with the same lockfile. Add the
-smallest failing history to that property's `fixed` cases to keep the regression covered.
+To reproduce a failure from the logs, keep the counterexample, commit and lockfile. From that
+checkout, load `.env.mock` as above and copy the whole command after **Replay** including the
+seed, path, property, unit and quoted test pattern. If only **Rerun** appears, use that command
+instead. Both use `oracle-replay`, which fails if no matching test ran. Replay before changing
+the generator, then verify the fix and keep a useful counterexample in the property's `fixed` cases.
+
+Each property's `ORACLE_SEED` log line shows its fresh seed. Setting `ORACLE_SEED` alone uses that
+seed across all properties and reruns their campaigns. Shrinking can produce a different example.
+
+Keep the direct `vitest` dev dependency aligned with Vite+'s Vitest version. The `oracle-gaps`
+configuration imports `vitest/config` from the project. Tests still use `vite-plus/test`.
 
 To audit a rule, try deliberate source mutations outside the normal test run.
 
 ```sh
-pnpm exec oracle-gaps --package . --source src/lib/shared-memory.ts --seed 42 --contexts 3 --no-store
+pnpm exec oracle-gaps --package . --source src/lib/shared-memory.ts,src/lib/server/placement.ts --seed 42 --contexts 3 --no-store
 ```
 
-Read the linked `summary.md` for surviving changes, crashes and functions without an owner.
-The tool can finish successfully with gaps. A kill counts only when a property rejects the
-changed behavior on a reproducible run.
+Check the source scope and passing baseline in the linked `summary.md`. The tool can finish
+successfully with gaps. Count only reproducible violations as detections. Review survivors,
+crashes, timeouts and unowned functions separately. The in-test calibrations check whether a
+law rejects a deliberately wrong observation. A mutation audit tests modified copies of the source.
