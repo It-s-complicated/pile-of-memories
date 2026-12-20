@@ -45,7 +45,7 @@
   );
 
   let page = $state<"catalog" | "edit" | "merge">("catalog");
-  let confirming = $state(false);
+  let step = $state(0);
   let editingId = $state<string>();
   let editing = $derived(labels.find((label) => label.id === editingId));
   let removed = $derived(!!editingId && !editing);
@@ -76,7 +76,11 @@
 
   let title = $derived.by(() => {
     if (page === "catalog") return "Tags & topics";
-    if (page === "merge") return confirming ? "Review merge" : `Merge ${filter}s`;
+    if (page === "merge") {
+      if (step === 2) return "Review merge";
+      return step === 1 ? "Choose a destination" : `Merge ${filter}s`;
+    }
+    if (step === 1) return "Review changes";
     return `${editingId ? "Edit" : "New"} ${filter}`;
   });
 
@@ -84,12 +88,13 @@
     labelForm.element?.reset();
     editingId = undefined;
     page = "catalog";
-    confirming = false;
+    step = 0;
     failure = message = "";
   }
 
   function back() {
-    if (confirming) confirming = false;
+    failure = "";
+    if (step > 0) step--;
     else if (page === "catalog") onclose();
     else showCatalog();
   }
@@ -123,9 +128,17 @@
     form: RemoteFormEnhanceInstance<z.input<typeof saveLabelSchema>, ManagedLabel>,
   ) {
     if (form.pending > 1 || !ready || loadError || removed) return;
+    if (step === 0) {
+      step = 1;
+      failure = "";
+      return;
+    }
     failure = "";
     try {
-      if (!(await form.submit().updates())) return;
+      if (!(await form.submit().updates())) {
+        step = 0;
+        return;
+      }
       filter = form.result?.kind ?? kind;
       finish(form.result ? `Saved “${form.result.name}”.` : "Label saved.");
     } catch (caught) {
@@ -145,7 +158,7 @@
       });
       finish(`Merged into “${name}”.`);
     } catch (caught) {
-      confirming = false;
+      step = 1;
       failure = getErrorMessage(caught, "Could not merge. Please try again.");
     }
   }
@@ -347,6 +360,12 @@
 <ManagerDialog
   section={page === "catalog" ? "Board tools" : "Tags & topics"}
   {title}
+  {step}
+  steps={page === "merge"
+    ? ["Replace", "Keep", "Review"]
+    : page === "edit"
+      ? ["Definition", "Review"]
+      : undefined}
   {busy}
   done={page === "catalog"}
   oncancel={back}
@@ -354,7 +373,7 @@
   failure={removed
     ? "This label was removed. Copy any edits into a new label."
     : failure ||
-      (page === "edit"
+      (page === "edit" && step === 0
         ? labelForm.fields
             .allIssues()
             ?.map((issue) => issue.message)
@@ -377,16 +396,43 @@
       <p class="hint" role="status">Loading tags and topics…</p>
     {/if}
   {:else if page === "merge"}
-    {#if confirming}
-      {@render reviewMerge()}
-    {:else}
+    {#if step === 0}
+      {@render sourceList()}
+    {:else if step === 1}
       <div class="stack">
-        {@render sourceList()}
+        <p class="hint">Replacing {sources.map((label) => label.name).join(", ")}</p>
         {@render destination()}
       </div>
+    {:else}
+      {@render reviewMerge()}
     {/if}
   {:else}
-    {@render editor()}
+    <div hidden={step === 1}>
+      {@render editor()}
+    </div>
+    {#if step === 1}
+      <div class="stack">
+        {#if editing}
+          <div>
+            <h3 class="label">Current {editing.kind}</h3>
+            <strong>{editing.name}</strong>
+            <p class="hint">{editing.description || "No description"}</p>
+          </div>
+        {/if}
+        <div>
+          <h3 class="label">{editingId ? "Updated" : "New"} {kind}</h3>
+          <strong>{labelForm.fields.name.value()?.trim()}</strong>
+          <p class="hint">{labelForm.fields.description.value()?.trim() || "No description"}</p>
+        </div>
+        {#if editing && editing.usageCount}
+          <p class="hint">
+            This {kind} will apply to {editing.usageCount}
+            {editing.usageCount === 1 ? "memory" : "memories"}. This count includes archived
+            memories.
+          </p>
+        {/if}
+      </div>
+    {/if}
   {/if}
 
   {#snippet actions()}
@@ -402,13 +448,8 @@
       <button type="button" class="card-button" onclick={() => edit()} disabled={!available}>
         New {filter}
       </button>
-    {:else if confirming}
-      <button type="button" class="secondary-button" onclick={back} disabled={busy}>Back</button>
-      <button type="button" class="card-button" onclick={merge} disabled={!available || !canMerge}>
-        {busy ? "Merging…" : `Merge ${filter}s`}
-      </button>
     {:else}
-      {#if editingId}
+      {#if editingId && step === 0}
         <div class="delete">
           <DeleteAction disabled={!available} ondelete={remove}>
             {#if editing}
@@ -421,19 +462,45 @@
           </DeleteAction>
         </div>
       {/if}
-      <button type="button" class="secondary-button" onclick={back} disabled={busy}>Cancel</button>
-      {#if page === "merge"}
+      <button type="button" class="secondary-button" onclick={back} disabled={busy}>
+        {step ? "Back" : "Cancel"}
+      </button>
+      {#if page === "edit"}
+        <button
+          type="submit"
+          form={formId}
+          class="card-button"
+          disabled={!available || !labelForm.fields.name.value()?.trim()}
+        >
+          {step === 0
+            ? "Review changes"
+            : busy
+              ? "Saving…"
+              : editingId
+                ? "Save changes"
+                : `Create ${kind}`}
+        </button>
+      {:else if step < 2}
         <button
           type="button"
           class="card-button"
-          onclick={() => (confirming = true)}
-          disabled={!available || !canMerge}
+          onclick={() => {
+            failure = "";
+            step++;
+          }}
+          disabled={!available ||
+            (step === 0 ? !sources.length || sources.length !== sourceIds.length : !canMerge)}
         >
-          Review merge
+          {step === 0 ? "Choose destination" : "Review merge"}
         </button>
       {:else}
-        <button type="submit" form={formId} class="card-button" disabled={!available}>
-          {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
+        <button
+          type="button"
+          class="card-button"
+          onclick={merge}
+          disabled={!available || !canMerge}
+        >
+          {busy ? "Merging…" : `Merge ${filter}s`}
         </button>
       {/if}
     {/if}

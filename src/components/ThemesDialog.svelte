@@ -37,6 +37,7 @@
   let selected = $derived(themes.find((t) => t.id === selectedId));
   let byId = $derived(new Map(cards.map((c) => [c.id, c])));
   let draft = $state<ThemeDraft>();
+  let step = $state(0);
   let original = $state.raw<Theme>();
   let requesting = $state(false);
   let query = $state("");
@@ -67,7 +68,11 @@
   let accepting = $derived(original?.pending || original?.status === "proposed");
 
   let title = $derived.by(() => {
-    if (draft) return original ? "Edit theme" : "New theme";
+    if (draft) {
+      if (step === 2) return "Review theme";
+      if (step === 1) return "Link memories";
+      return original ? "Edit theme" : "New theme";
+    }
     if (requesting) return "Request proposals";
     if (!selected) return "Living Themes";
     return suggestion ? "Review proposal" : "Theme details";
@@ -80,7 +85,10 @@
   }
 
   function back() {
-    if (draft) select(original?.id);
+    if (draft && step > 0) {
+      step--;
+      failure = message = "";
+    } else if (draft) select(original?.id);
     else if (requesting) {
       requesting = false;
       failure = "";
@@ -88,6 +96,7 @@
   }
 
   function edit(theme?: Theme) {
+    step = 0;
     original = theme;
     const source = theme?.pending ?? theme;
     draft = source
@@ -347,6 +356,8 @@
 <ManagerDialog
   section={draft || selected || requesting ? "Living Themes" : "Board tools"}
   {title}
+  {step}
+  steps={draft ? ["Write", "Link", "Review"] : undefined}
   {busy}
   {message}
   {failure}
@@ -360,7 +371,12 @@
       id={formId}
       onsubmit={(e) => {
         e.preventDefault();
-        if (!draft?.title.trim()) return;
+        if (!draft?.title.trim() || busy) return;
+        if (step < 2) {
+          step++;
+          failure = message = "";
+          return;
+        }
         void save(
           original
             ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
@@ -368,8 +384,13 @@
         );
       }}
     >
-      {@render writing(draft)}
-      {@render links(draft)}
+      {#if step === 0}
+        {@render writing(draft)}
+      {:else if step === 1}
+        {@render links(draft)}
+      {:else}
+        {@render reading(draft, accepting ? "Accept this version" : "Preview")}
+      {/if}
     </form>
   {:else if requesting}
     <div class="stack">
@@ -388,14 +409,24 @@
 
   {#snippet actions()}
     {#if draft}
-      <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>
+      <button type="button" class="secondary-button" disabled={busy} onclick={back}>
+        {step ? "Back" : "Cancel"}
+      </button>
       <button
         type="submit"
         form={formId}
         class="card-button"
         disabled={busy || !draft.title.trim()}
       >
-        {busy ? "Saving…" : accepting ? "Accept & save" : "Save theme"}
+        {step === 0
+          ? "Link memories"
+          : step === 1
+            ? "Review theme"
+            : busy
+              ? "Saving…"
+              : accepting
+                ? "Accept & save"
+                : "Save theme"}
       </button>
     {:else if requesting}
       <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>

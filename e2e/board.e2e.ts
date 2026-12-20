@@ -343,7 +343,7 @@ test("a tag removed in a second session cannot be deleted twice or recreated by 
   await expect(button(page, "Delete permanently")).toBeDisabled();
   await button(page, "Back").click();
   await expect(name).toHaveValue("Night walks");
-  await expect(button(page, "Save changes")).toBeDisabled();
+  await expect(button(page, "Review changes")).toBeDisabled();
 });
 
 test("review a merge, go back and keep one existing tag on every affected memory", async ({
@@ -362,6 +362,7 @@ test("review a merge, go back and keep one existing tag on every affected memory
   await dialog.getByRole("checkbox", { name: /Job/ }).check();
   await search.clear();
   await expect(walks).toBeChecked();
+  await button(page, "Choose destination").click();
   const target = dialog.getByRole("combobox", { name: "Merge into" });
   await target.selectOption({ label: "Project" });
   await button(page, "Review merge").click();
@@ -372,7 +373,9 @@ test("review a merge, go back and keep one existing tag on every affected memory
   await review(page, "Review tag merge");
   await button(page, "Back").click();
   await expect(target.getByRole("option", { selected: true })).toHaveText("Project");
+  await button(page, "Back").click();
   await expect(walks).toBeChecked();
+  await button(page, "Choose destination").click();
   await button(page, "Review merge").click();
   await button(page, "Merge tags").click();
   await expect(dialog.getByRole("status")).toContainText("Project");
@@ -435,12 +438,18 @@ test.describe("Phone management", () => {
       "Edit topic above keyboard",
       description,
       button(page, "Cancel"),
-      button(page, "Save changes"),
+      button(page, "Review changes"),
     );
+    await button(page, "Review changes").tap();
+    await expect(dialog).toContainText("Sketches");
+    await expect(dialog).toContainText("Walks");
     await button(page, "Save changes").tap();
     await expect(dialog.getByRole("alert")).toContainText("already exists");
     await expect(description).toHaveValue("Hand-drawn maps and plans.");
     await name.fill("Drawings");
+    await button(page, "Review changes").tap();
+    await expect(dialog).toContainText("Updated tag");
+    await review(page, "Review topic conversion");
     await button(page, "Save changes").tap();
     await expect(dialog.getByRole("button", { name: /^Drawings$/i })).toBeVisible();
     const snapshot = await (await page.request.get("/export")).json();
@@ -459,15 +468,23 @@ test.describe("Phone management", () => {
     await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour notes");
     const body = dialog.getByRole("textbox", { name: /Synthesis/ });
     await body.fill("A crossing at dusk.");
+    await button(page, "Link memories").tap();
     await dialog.getByRole("searchbox", { name: "Find memories" }).fill("ferry");
     await button(page, "Cite Lantern ferry").tap();
     await expect(dialog.getByRole("checkbox", { name: "Lantern ferry" })).toBeChecked();
-    await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);
     await review(page, "Select and cite a memory");
+    await button(page, "Review theme").tap();
+    await expect(dialog.getByRole("link", { name: "Lantern ferry" })).toHaveCount(2);
+    await button(page, "Back").tap();
+    await button(page, "Back").tap();
+    await expect(body).toHaveValue(/A crossing at dusk.*Lantern ferry/);
+    await button(page, "Link memories").tap();
+    await button(page, "Review theme").tap();
+    await review(page, "Preview the theme");
     await context.setOffline(true);
     await button(page, "Save theme").tap();
     await expect(dialog.getByRole("alert")).toBeVisible();
-    await expect(body).toHaveValue(/Lantern ferry/);
+    await expect(dialog).toContainText("Lantern ferry");
     await context.setOffline(false);
     await button(page, "Save theme").tap();
     await expect(dialog.getByRole("heading", { name: "Harbour notes" })).toBeVisible();

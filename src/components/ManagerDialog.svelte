@@ -9,6 +9,8 @@
     oncancel,
     done = false,
     wide = false,
+    steps,
+    step = 0,
     failure = "",
     message = "",
     children,
@@ -20,6 +22,8 @@
     oncancel: () => void;
     done?: boolean;
     wide?: boolean;
+    steps?: string[];
+    step?: number;
     failure?: string;
     message?: string;
     children: Snippet;
@@ -66,6 +70,18 @@
     {/if}
   </header>
   <div class="content" bind:this={content} bind:clientHeight={null, revealFocus}>
+    {#if steps}
+      <ol aria-label="Progress">
+        {#each steps as name, index (name)}
+          <li
+            aria-current={step === index ? "step" : undefined}
+            class={["label", { complete: index < step }]}
+          >
+            {index + 1} · {name}
+          </li>
+        {/each}
+      </ol>
+    {/if}
     {@render children()}
   </div>
   <footer>
@@ -121,6 +137,28 @@
 
   .content :global(:is(input, select, textarea)) {
     scroll-margin-block: 0.6rem;
+  }
+
+  ol {
+    display: flex;
+    gap: 0.4rem;
+    margin: 0 0 1.25rem;
+    list-style: none;
+    padding: 0;
+  }
+  li {
+    flex: 1;
+    border-top: 3px solid var(--hairline);
+    padding-top: 0.45rem;
+    letter-spacing: 0.04em;
+  }
+  li.complete {
+    border-color: var(--control-border);
+  }
+  li[aria-current] {
+    color: var(--ink-strong);
+    border-color: var(--theme-ink);
+    font-weight: 700;
   }
 
   .content :global(.stack) {

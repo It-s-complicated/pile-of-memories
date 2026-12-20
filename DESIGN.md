@@ -363,6 +363,13 @@ filled-primary / outlined-topic color roles as card labels. Entrance: 160ms
 fade-rise (cubic-bezier(0.16, 1, 0.3, 1)); disabled under
 prefers-reduced-motion.
 
+### Management dialogs
+
+Tags, topics and Living Themes use the same searchable catalog rows, native dialog,
+scrolling body and fixed actions. Numbered steps mark progress above the form.
+A merge ends with the labels being replaced and the definition to keep. A theme ends with
+its rendered reading and linked memories. On phones the dialog fits above the keyboard.
+
 ### Memory list
 
 A searchable catalog with native sorting and expandable, hairline-separated rows.
