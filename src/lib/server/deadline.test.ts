@@ -13,6 +13,7 @@ describe("withDeadline", () => {
   it("rejects with the boundary error after the deadline", async () => {
     vi.useFakeTimers();
     const result = withDeadline(new Promise<never>(() => {}), 100, () => new Error("late"));
-    await Promise.all([expect(result).rejects.toThrow("late"), vi.advanceTimersByTimeAsync(100)]);
+    vi.advanceTimersByTime(100);
+    await expect(result).rejects.toThrow("late");
   });
 });

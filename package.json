@@ -58,7 +58,7 @@
     "typescript": "6.0.3",
     "vite": "catalog:",
     "vite-plus": "catalog:",
-    "vitest": "5.1.0"
+    "vitest": "catalog:"
   },
   "devEngines": {
     "packageManager": {
