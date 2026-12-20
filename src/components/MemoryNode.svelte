@@ -395,6 +395,7 @@
   .card-kind {
     grid-column: 1 / -1;
     min-width: 0;
+    white-space: nowrap;
     display: flex;
     align-items: center;
     gap: 0.4rem;

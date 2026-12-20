@@ -137,8 +137,7 @@ select {
   background: var(--ink-tint);
 }
 
-.tool-button[aria-pressed="true"],
-.tool-button[aria-expanded="true"] {
+.tool-button[aria-pressed="true"] {
   border-color: var(--control-border);
   background: var(--ink-tint);
   color: var(--ink-strong);

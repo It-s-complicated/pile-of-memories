@@ -32,7 +32,7 @@
     text-transform: none;
   }
 
-  svg {
+  svg, b {
     flex: none;
   }
 
@@ -43,6 +43,7 @@
   }
 
   b {
+    white-space: nowrap;
     font-weight: 650;
   }
 </style>
