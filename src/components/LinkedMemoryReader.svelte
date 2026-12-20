@@ -54,21 +54,30 @@
       }}
       {@attach showModal}
     >
-      <form method="dialog" onsubmit={(event) => {
-        event.preventDefault();
-        void closeReader();
-      }}>
+      <form
+        method="dialog"
+        onsubmit={(event) => {
+          event.preventDefault();
+          void closeReader();
+        }}
+      >
         <header>
           {#if card?.archived}<p>Archived memory</p>{/if}
-          <h2 tabindex="-1" id="linked-memory-title">{card?.title || (ready || loadError ? "Memory unavailable" : "Loading memory…")}</h2>
+          <h2 tabindex="-1" id="linked-memory-title">
+            {card?.title || (ready || loadError ? "Memory unavailable" : "Loading memory…")}
+          </h2>
         </header>
         {#if card}
           <div class="read-body"><MemoryMarkdown parsed={parsedBody} /></div>
           {#if !card.archived}
-            <CardThemes cardId={card.id} {themes} onopen={async (id) => {
-              await closeReader();
-              ontheme(id);
-            }} />
+            <CardThemes
+              cardId={card.id}
+              {themes}
+              onopen={async (id) => {
+                await closeReader();
+                ontheme(id);
+              }}
+            />
             <RelatedMemories seedId={card.id} />
           {/if}
         {:else if loadError}
@@ -80,7 +89,12 @@
         {/if}
         <footer>
           {#if card && !card.archived}
-            <button type="button" class="secondary-button" disabled={!canExplore} onclick={() => void explore(card.id)}>
+            <button
+              type="button"
+              class="secondary-button"
+              disabled={!canExplore}
+              onclick={() => void explore(card.id)}
+            >
               Explore from here
             </button>
           {/if}

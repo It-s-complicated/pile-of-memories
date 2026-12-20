@@ -9,11 +9,19 @@ export default defineConfig({
     // https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
     clearMocks: false,
   },
+  fmt: { svelte: true },
   staged: {
     "*": "vp check --fix",
   },
   lint: {
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    overrides: [
+      {
+        files: ["**/*.svelte", "**/*.svelte.ts"],
+        env: { svelte: true },
+        rules: { "typescript/no-explicit-any": "error" },
+      },
+    ],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },
   },

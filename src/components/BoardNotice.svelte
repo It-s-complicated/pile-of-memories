@@ -1,5 +1,10 @@
 <script lang="ts">
-  let { message, role = "status", onreconnect, ondismiss }: {
+  let {
+    message,
+    role = "status",
+    onreconnect,
+    ondismiss,
+  }: {
     message: string;
     role?: "status" | "alert";
     onreconnect?: () => void;

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { PageData } from "./$types";
+  import type { PageProps } from "./$types";
   import { initializeCaptureHistory } from "#lib/capture-navigation.js";
   import { createAccountControls } from "#lib/account-controls.svelte.js";
   import App from "../App.svelte";
   import BoardNotice from "../components/BoardNotice.svelte";
 
-  let { data }: { data: PageData } = $props();
+  let { data }: PageProps = $props();
   let boardView = $state<App>();
   let initialized = $state(false);
   const account = createAccountControls(async () => {
@@ -36,9 +36,15 @@
       <p class="catalog-label">Private collection · owner access</p>
       <h1 id="access-title">Pile of Memories</h1>
       <p class="access-copy">
-        This drawer belongs to one collector. Continue with the approved Pocket ID account to open it.
+        This drawer belongs to one collector. Continue with the approved Pocket ID account to open
+        it.
       </p>
-      <button class="card-button login-button" type="button" onclick={account.signIn} disabled={account.working}>
+      <button
+        class="card-button login-button"
+        type="button"
+        onclick={account.signIn}
+        disabled={account.working}
+      >
         {account.working ? "Redirecting…" : "Continue with Pocket ID"}
       </button>
       {#if account.authError}

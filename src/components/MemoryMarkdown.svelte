@@ -16,12 +16,14 @@
 
 {#snippet renderListItems(items: Tokens.ListItem[])}
   {#each items as item}
-    <li>{#if item.task}<input
+    <li>
+      {#if item.task}<input
           type="checkbox"
           checked={item.checked}
           disabled
           aria-label={item.checked ? "Completed" : "Not completed"}
-        />{" "}{/if}{@render renderTokens(item.tokens)}</li>
+        />{" "}{/if}{@render renderTokens(item.tokens)}
+    </li>
   {/each}
 {/snippet}
 

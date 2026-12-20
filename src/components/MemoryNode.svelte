@@ -7,7 +7,12 @@
 <script lang="ts">
   import { type NodeProps } from "@xyflow/svelte";
   import type { RemoteFormEnhanceInstance } from "$app/server";
-  import { cardKindLabels, updateCardFormSchema, type Card, type UpdateCardFormInput } from "#lib/card.js";
+  import {
+    cardKindLabels,
+    updateCardFormSchema,
+    type Card,
+    type UpdateCardFormInput,
+  } from "#lib/card.js";
   import { deleteCard, saveCard, updateCard } from "#lib/cards.remote.js";
   import { getLiveLabels } from "#lib/labels.remote.js";
   import { getCardPersistence } from "#lib/card-persistence.js";
@@ -36,8 +41,12 @@
   const labelsQuery = getLiveLabels();
   let vocabulary = $derived(labelsQuery.current ?? []);
   let labelsReady = $derived(labelsQuery.ready);
-  let tagSuggestions = $derived(vocabulary.filter(({ kind }) => kind === "tag").map(({ name }) => name));
-  let topicSuggestions = $derived(vocabulary.filter(({ kind }) => kind === "topic").map(({ name }) => name));
+  let tagSuggestions = $derived(
+    vocabulary.filter(({ kind }) => kind === "tag").map(({ name }) => name),
+  );
+  let topicSuggestions = $derived(
+    vocabulary.filter(({ kind }) => kind === "topic").map(({ name }) => name),
+  );
   let enrichmentGeneration = 0;
   let enriching = $derived(enrichMemory.pending > 0);
   let busy = $derived(editForm.pending > 0 || updateCard.pending > 0 || deleteCard.pending > 0);
@@ -57,13 +66,16 @@
     enrichmentGeneration += 1;
     editForm.element?.reset();
     const fields = editForm.fields;
-    fields.set({ id, changes: {
-      title: data.title,
-      kind: data.kind,
-      body: data.body,
-      tags: [...data.tags],
-      topics: [...data.topics],
-    } });
+    fields.set({
+      id,
+      changes: {
+        title: data.title,
+        kind: data.kind,
+        body: data.body,
+        tags: [...data.tags],
+        topics: [...data.topics],
+      },
+    });
     enrichmentStatus = "";
     saveError = "";
     editOpen = true;
@@ -103,7 +115,7 @@
     const generation = enrichmentGeneration;
     saveError = "";
     try {
-      if (await cardPersistence.save(form) && generation === enrichmentGeneration) closeEditor();
+      if ((await cardPersistence.save(form)) && generation === enrichmentGeneration) closeEditor();
     } catch (caught) {
       saveError = getErrorMessage(caught, "Changes not saved. Please try again.");
     }
@@ -141,7 +153,17 @@
 >
   <header>
     <div class="card-kind">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
         {#if data.kind === "idea"}
           <path d="M9 18h6m-5 3h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z" />
         {:else if data.kind === "note"}
@@ -162,8 +184,22 @@
     <h2>{data.title || "Untitled memory"}</h2>
     {#if !browse}
       <div class="card-actions nodrag">
-        <button type="button" class="edit-button" onclick={explore} disabled={!board.canOpenMemories}>Explore</button>
-        <button type="button" class="edit-button" onclick={openEditor} disabled={!board.canEditBoard}>Edit</button>
+        <button
+          type="button"
+          class="edit-button"
+          onclick={explore}
+          disabled={!board.canOpenMemories}
+        >
+          Explore
+        </button>
+        <button
+          type="button"
+          class="edit-button"
+          onclick={openEditor}
+          disabled={!board.canEditBoard}
+        >
+          Edit
+        </button>
       </div>
     {/if}
   </header>
@@ -212,15 +248,28 @@
     {@attach board.showCardDialog}
   >
     <form method="dialog">
-      <header><h2 tabindex="-1" id={`read-memory-${id}`}>{data.title || "Untitled memory"}</h2></header>
+      <header>
+        <h2 tabindex="-1" id={`read-memory-${id}`}>{data.title || "Untitled memory"}</h2>
+      </header>
       <div class="read-body"><MemoryMarkdown parsed={parsedBody} /></div>
-      <CardThemes cardId={id} themes={board.activeThemes} onopen={(themeId) => {
-        closeReader();
-        board.openThemes(themeId);
-      }} />
+      <CardThemes
+        cardId={id}
+        themes={board.activeThemes}
+        onopen={(themeId) => {
+          closeReader();
+          board.openThemes(themeId);
+        }}
+      />
       <RelatedMemories seedId={id} onleave={closeReader} />
       <footer>
-        <button type="button" class="secondary-button" onclick={explore} disabled={!board.canOpenMemories}>Explore from here</button>
+        <button
+          type="button"
+          class="secondary-button"
+          onclick={explore}
+          disabled={!board.canOpenMemories}
+        >
+          Explore from here
+        </button>
         <button
           type="button"
           class="secondary-button"
@@ -228,7 +277,9 @@
             closeReader();
             openEditor();
           }}
-        >Edit memory</button>
+        >
+          Edit memory
+        </button>
         <button type="submit" class="card-button">Done</button>
       </footer>
     </form>
@@ -264,11 +315,18 @@
         </label>
         <label class="memory-field">
           <span>Memory</span>
-          <textarea {...editForm.fields.changes.body.as("text")} rows="10" maxlength="8000" required></textarea>
+          <textarea {...editForm.fields.changes.body.as("text")} rows="10" maxlength="8000" required
+          ></textarea>
         </label>
         <TagEditor
           id={`edit-memory-tags-${id}`}
-          bind:value={() => editForm.fields.changes.tags.value()?.filter((tag) => tag !== undefined) ?? [], (value) => { const fields = editForm.fields.changes; fields.tags.set(value); }}
+          bind:value={
+            () => editForm.fields.changes.tags.value()?.filter((tag) => tag !== undefined) ?? [],
+            (value) => {
+              const fields = editForm.fields.changes;
+              fields.tags.set(value);
+            }
+          }
           field={editForm.fields.changes.tags}
           ready={labelsReady}
           suggestions={tagSuggestions}
@@ -277,7 +335,14 @@
           id={`edit-memory-topics-${id}`}
           label="Topics"
           kind="topic"
-          bind:value={() => editForm.fields.changes.topics.value()?.filter((topic) => topic !== undefined) ?? [], (value) => { const fields = editForm.fields.changes; fields.topics.set(value); }}
+          bind:value={
+            () =>
+              editForm.fields.changes.topics.value()?.filter((topic) => topic !== undefined) ?? [],
+            (value) => {
+              const fields = editForm.fields.changes;
+              fields.topics.set(value);
+            }
+          }
           field={editForm.fields.changes.topics}
           ready={labelsReady}
           suggestions={topicSuggestions}
@@ -292,7 +357,9 @@
           class="secondary-button"
           disabled={busy || enriching || !labelsReady}
           onclick={repeatEnrichment}
-        >{enriching ? "Enriching…" : "Repeat enrichment"}</button>
+        >
+          {enriching ? "Enriching…" : "Repeat enrichment"}
+        </button>
       </fieldset>
 
       {#if enrichmentStatus}<p class="placement-note" role="status">{enrichmentStatus}</p>{/if}
@@ -304,12 +371,15 @@
         <button type="button" class="danger-button" disabled={busy || enriching} onclick={remove}>
           Delete permanently
         </button>
-        <button type="button" class="secondary-button" disabled={busy || enriching} onclick={archive}>
+        <button
+          type="button"
+          class="secondary-button"
+          disabled={busy || enriching}
+          onclick={archive}
+        >
           Archive
         </button>
-        <button type="button" class="secondary-button" onclick={closeEditor}>
-          Cancel
-        </button>
+        <button type="button" class="secondary-button" onclick={closeEditor}> Cancel </button>
         <button type="submit" class="card-button" disabled={busy || enriching}>Save</button>
       </footer>
     </form>

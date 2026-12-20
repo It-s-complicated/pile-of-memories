@@ -4,13 +4,23 @@
   let { cardId }: { cardId: string } = $props();
   const board = getBoardControls();
   let themes = $derived(board.activeThemes.filter((theme) => theme.cardIds.includes(cardId)));
-  let first = $derived(themes.find((t) => board.filters.settings.themeIds.includes(t.id)) ?? themes[0]);
+  let first = $derived(
+    themes.find((t) => board.filters.settings.themeIds.includes(t.id)) ?? themes[0],
+  );
 </script>
 
 {#if first}
   <span class="theme-label" title={themes.map((t) => t.title).join(", ")}>
-    <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-      stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
       <path d="M4 3h12v14l-6-4-6 4Z" />
     </svg>
     <span>{first.title}</span>
@@ -32,7 +42,8 @@
     text-transform: none;
   }
 
-  svg, b {
+  svg,
+  b {
     flex: none;
   }
 

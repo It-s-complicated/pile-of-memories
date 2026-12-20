@@ -2,7 +2,7 @@ import { building } from "$app/env";
 import { database } from "#lib/server/db/client.js";
 import { startCaptureWorker } from "#lib/server/capture-worker.js";
 import { startEmbeddingWorker } from "#lib/server/embedding-worker.js";
-import type { Handle } from "@sveltejs/kit/hooks";
+import type { Handle, ServerInit } from "@sveltejs/kit/hooks";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import {
   PROTECTED_RESOURCE_METADATA_PATHS,
@@ -10,13 +10,13 @@ import {
 } from "#lib/server/mcp-auth.js";
 
 // adapter-node initializes the server at process startup, independent of requests.
-export function init() {
+export const init: ServerInit = () => {
   if (!building) {
     const { path } = database();
     startCaptureWorker();
     startEmbeddingWorker(path);
   }
-}
+};
 
 const boardHandle: Handle = async ({ event, resolve }) => {
   event.locals.session = null;

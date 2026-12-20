@@ -14,7 +14,9 @@
   let { id, x = 0, y = 0, width = 0, height = 0 }: Props = $props();
   const board = getBoardControls();
   let node = $derived(useInternalNode(id));
-  let colors = $derived(getMinimapColors((node.current?.data as MemoryData | undefined)?.tags ?? []));
+  let colors = $derived(
+    getMinimapColors((node.current?.data as MemoryData | undefined)?.tags ?? []),
+  );
   let segmentWidth = $derived(width / colors.length);
 </script>
 

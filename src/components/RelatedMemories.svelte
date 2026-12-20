@@ -7,7 +7,9 @@
 
   let { seedId, onleave }: { seedId: string; onleave?: () => void } = $props();
   const cards = getLiveCards();
-  let active = $derived(new Map(cards.current?.filter((card) => !card.archived).map((card) => [card.id, card])));
+  let active = $derived(
+    new Map(cards.current?.filter((card) => !card.archived).map((card) => [card.id, card])),
+  );
   let related = $derived(getRelatedMemories(seedId));
   let saving = $derived(saveRelationship.pending > 0);
   let message = $state("");
@@ -18,8 +20,15 @@
   let choices = $derived.by(() => {
     const result = related.current;
     if (!result) return [];
-    const excluded = new Set([seedId, ...result.owned.map(({ id }) => id), ...result.suggestedIds, ...result.rejectedIds]);
-    return [...active.values()].filter(({ id }) => !excluded.has(id)).sort((a, b) => a.title.localeCompare(b.title));
+    const excluded = new Set([
+      seedId,
+      ...result.owned.map(({ id }) => id),
+      ...result.suggestedIds,
+      ...result.rejectedIds,
+    ]);
+    return [...active.values()]
+      .filter(({ id }) => !excluded.has(id))
+      .sort((a, b) => a.title.localeCompare(b.title));
   });
 
   function refresh() {
@@ -60,11 +69,34 @@
     <div class="row">
       <button type="button" class="title" onclick={() => void open(id)}>{card.title}</button>
       {#if kind === "suggested"}
-        <button type="button" class="secondary-button" aria-label={`Confirm ${card.title}`} onclick={() => void decide(id, "confirmed")}>Confirm</button>
-        <button type="button" class="secondary-button" aria-label={`Reject ${card.title}`} onclick={() => void decide(id, "rejected")}>Reject</button>
+        <button
+          type="button"
+          class="secondary-button"
+          aria-label={`Confirm ${card.title}`}
+          onclick={() => void decide(id, "confirmed")}
+        >
+          Confirm
+        </button>
+        <button
+          type="button"
+          class="secondary-button"
+          aria-label={`Reject ${card.title}`}
+          onclick={() => void decide(id, "rejected")}
+        >
+          Reject
+        </button>
       {:else}
-        {#if kind !== "rejected"}<span class="label">{kind === "manual" ? "Linked" : "Confirmed"}</span>{/if}
-        <button type="button" class="secondary-button" aria-label={`Undo ${kind === "rejected" ? "rejection" : "link"} for ${card.title}`} onclick={() => void decide(id, kind, true)}>Undo</button>
+        {#if kind !== "rejected"}<span class="label">
+            {kind === "manual" ? "Linked" : "Confirmed"}
+          </span>{/if}
+        <button
+          type="button"
+          class="secondary-button"
+          aria-label={`Undo ${kind === "rejected" ? "rejection" : "link"} for ${card.title}`}
+          onclick={() => void decide(id, kind, true)}
+        >
+          Undo
+        </button>
       {/if}
     </div>
   {/if}
@@ -74,11 +106,19 @@
   <div class="row">
     <h3 bind:this={heading} tabindex="-1">Related memories</h3>
     {#if active.has(seedId)}
-      <button type="button" class="secondary-button" disabled={saving} aria-disabled={related.loading} onclick={() => {
-        if (related.loading) return;
-        message = "";
-        refresh();
-      }}>Refresh</button>
+      <button
+        type="button"
+        class="secondary-button"
+        disabled={saving}
+        aria-disabled={related.loading}
+        onclick={() => {
+          if (related.loading) return;
+          message = "";
+          refresh();
+        }}
+      >
+        Refresh
+      </button>
     {/if}
   </div>
   {#if message}<p role="alert">{message}</p>{/if}
@@ -94,7 +134,9 @@
     <p role="alert">Could not load related memories. Try refreshing.</p>
   {:else}
     {@const { owned, suggestedIds, rejectedIds } = related.current}
-    {#if related.error}<p role="alert">Could not refresh. These relationships may be out of date.</p>{/if}
+    {#if related.error}<p role="alert">
+        Could not refresh. These relationships may be out of date.
+      </p>{/if}
     {#each owned as { id, decision } (id)}
       {@render row(id, decision)}
     {/each}
@@ -120,7 +162,14 @@
                 {/each}
               </select>
             </label>
-            <button type="button" class="secondary-button" disabled={!choices.some(({ id }) => id === selection)} onclick={() => void decide(selection, "manual")}>Link</button>
+            <button
+              type="button"
+              class="secondary-button"
+              disabled={!choices.some(({ id }) => id === selection)}
+              onclick={() => void decide(selection, "manual")}
+            >
+              Link
+            </button>
           </div>
         {:else}
           <p>No other memories available to link.</p>
@@ -154,13 +203,16 @@
     padding-block: 0.3rem;
   }
 
-  h3, .title, label {
+  h3,
+  .title,
+  label {
     flex: 1 1 9rem;
     min-width: 0;
     margin: 0;
   }
 
-  h4, p {
+  h4,
+  p {
     margin: 0.6rem 0;
   }
 
@@ -168,7 +220,8 @@
     min-width: 0;
   }
 
-  .title, summary {
+  .title,
+  summary {
     padding: 0.5rem 0;
     border: 0;
     text-align: left;
