@@ -150,9 +150,10 @@
 
 {#if board.themesOpen}
   <ThemesDialog
-    cards={board.activeCards}
+    cards={board.cardsQuery.current?.filter((card) => !card.archived) ?? board.activeCards}
     themes={board.themes}
     ready={board.themesQuery.ready}
+    cardsReady={board.cardsQuery.ready && !board.cardsQuery.error}
     loadError={!!board.themesQuery.error}
     bind:selectedId={board.themeId}
     onhighlight={board.highlight}

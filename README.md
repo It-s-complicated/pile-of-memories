@@ -380,6 +380,20 @@ Deleting a label requires confirmation and removes only its assignments, never t
 same type. Confirming removes the source definitions and gives each affected card one copy of the
 target, including archived cards. Label changes refresh both labels and card snapshots after commit.
 
+Search the catalog by name or description. While editing, compare the current definition with
+the proposed label, type and description. While merging, the preview lists the definitions to
+replace and the one to keep. Choose **Review merge** to check the final selection.
+
+## Managing Living Themes
+
+Open **Living Themes** in **Board tools**. Search titles and text, or compare versions and
+linked memories in a proposal. **Review themes** explains what is sent to OpenCode. Only
+**Request proposals** starts the request.
+
+The preview renders the current Markdown and lists linked memories as you write. **Cite**
+links a memory and appends its citation. On phones, **Edit fields** and **Preview** switch views
+without discarding input. Save to apply the changes.
+
 ## Finding memories
 
 **Board** and **List** share the same search and filters. Use **Filters** for card types, tags and

@@ -363,6 +363,13 @@ filled-primary / outlined-topic color roles as card labels. Entrance: 160ms
 fade-rise (cubic-bezier(0.16, 1, 0.3, 1)); disabled under
 prefers-reduced-motion.
 
+### Management dialogs
+
+Tags, topics and Living Themes use the same searchable catalog rows, native dialog,
+scrolling body and fixed actions. During editing, a sheet-colored preview beside the fields
+shows the draft with the same label colors and Markdown as the saved version. On phones,
+switch between fields and preview inside the same dialog above the keyboard.
+
 ### Memory list
 
 A searchable catalog with native sorting and expandable, hairline-separated rows.
