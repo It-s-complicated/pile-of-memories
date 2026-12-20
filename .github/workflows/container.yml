@@ -36,6 +36,12 @@ jobs:
           npm install --global pnpm@12.14.0
           set -a; source .env.mock; set +a
           pnpm install --frozen-lockfile
+          node <<'NODE'
+          const expected = require("vite-plus/versions").versions.vitest;
+          const installed = require("vitest/package.json").version;
+          require("node:assert/strict").equal(installed, expected,
+            "Vitest must match Vite+. Run pnpm exec vp migrate --no-interactive");
+          NODE
           pnpm exec vp check
           pnpm exec vp run svelte-check
           pnpm exec vp test run

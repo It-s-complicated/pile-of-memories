@@ -526,8 +526,13 @@ the generator, then verify the fix and keep a useful counterexample in the prope
 Each property's `ORACLE_SEED` log line shows its fresh seed. Setting `ORACLE_SEED` alone uses that
 seed across all properties and reruns their campaigns. Shrinking can produce a different example.
 
-Keep the direct `vitest` dev dependency aligned with Vite+'s Vitest version. The `oracle-gaps`
-configuration imports `vitest/config` from the project. Tests still use `vite-plus/test`.
+Tests use `vite-plus/test`. Keep `vitest` as a direct dev dependency because `oracle-gaps`
+imports `vitest/config` from the project. CI checks that it matches Vite+'s bundled version.
+
+[Upgrade Vite+, Vite and Vitest together](https://viteplus.dev/guide/upgrade-project) with
+`pnpm dlx --package=vite-plus@VERSION vp migrate --no-interactive`, replacing `VERSION` with
+the desired Vite+ release. Review the catalog and lockfile changes together and run the checks
+above. To realign the installed release, run `pnpm exec vp migrate --no-interactive`.
 
 To audit a rule, try deliberate source mutations outside the normal test run.
 
