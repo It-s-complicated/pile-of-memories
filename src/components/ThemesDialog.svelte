@@ -129,7 +129,7 @@
       requesting = false;
       if (count) query = "";
       message = count
-        ? `${count} ${count === 1 ? "proposal" : "proposals"} ready for review.`
+        ? `${count} new ${count === 1 ? "proposal" : "proposals"} received.`
         : "No new changes to suggest.";
     } catch (e) {
       failure = getErrorMessage(e);
