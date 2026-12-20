@@ -13,6 +13,7 @@
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
+  import DeleteAction from "./DeleteAction.svelte";
 
   let {
     cards,
@@ -37,8 +38,7 @@
   let byId = $derived(new Map(cards.map((c) => [c.id, c])));
   let draft = $state<ThemeDraft>();
   let original = $state.raw<Theme>();
-  let confirmation = $state<"delete" | "review">();
-  let deleting = $derived(confirmation === "delete" && selected);
+  let requesting = $state(false);
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
   let results = $derived(
@@ -68,29 +68,26 @@
 
   let title = $derived.by(() => {
     if (draft) return original ? "Edit theme" : "New theme";
-    if (confirmation === "review") return "Request proposals";
+    if (requesting) return "Request proposals";
     if (!selected) return "Living Themes";
-    if (deleting) return "Delete theme";
     return suggestion ? "Review proposal" : "Theme details";
   });
 
   function select(id?: string) {
     draft = undefined;
-    confirmation = undefined;
     selectedId = id;
     failure = message = "";
   }
 
   function back() {
     if (draft) select(original?.id);
-    else if (deleting || confirmation === "review") {
-      confirmation = undefined;
+    else if (requesting) {
+      requesting = false;
       failure = "";
     } else onclose();
   }
 
   function edit(theme?: Theme) {
-    confirmation = undefined;
     original = theme;
     const source = theme?.pending ?? theme;
     draft = source
@@ -128,7 +125,7 @@
     failure = message = "";
     try {
       const count = await reviewThemes();
-      confirmation = undefined;
+      requesting = false;
       if (count) query = "";
       message = count
         ? `${count} ${count === 1 ? "proposal" : "proposals"} ready for review.`
@@ -248,17 +245,16 @@
       </p>
     {/if}
     <div class="tools">
-      <button
-        type="button"
-        class="danger-button"
+      <DeleteAction
         disabled={busy}
-        onclick={() => {
-          failure = "";
-          confirmation = "delete";
-        }}
+        ondelete={() => save({ id: theme.id, updatedAt: theme.updatedAt, action: "delete" })}
       >
-        Delete
-      </button>
+        Delete “{theme.title}” permanently? Its {theme.cardIds.length} linked {theme.cardIds
+          .length === 1
+          ? "memory stays"
+          : "memories stay"} on the board.
+        {#if theme.pending}The proposed update will also be lost.{/if}
+      </DeleteAction>
       <button
         type="button"
         class="secondary-button"
@@ -349,14 +345,14 @@
 {/snippet}
 
 <ManagerDialog
-  section={draft || selected || confirmation ? "Living Themes" : "Board tools"}
+  section={draft || selected || requesting ? "Living Themes" : "Board tools"}
   {title}
   {busy}
   {message}
   {failure}
   oncancel={back}
-  done={!draft && !deleting && confirmation !== "review"}
-  wide={!!selected?.pending && !draft && !confirmation}
+  done={!draft && !requesting}
+  wide={!!selected?.pending && !draft}
 >
   {#if draft}
     <form
@@ -375,7 +371,7 @@
       {@render writing(draft)}
       {@render links(draft)}
     </form>
-  {:else if confirmation === "review"}
+  {:else if requesting}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>
       <p class="hint">
@@ -384,8 +380,6 @@
         accepting it.
       </p>
     </div>
-  {:else if deleting}
-    <p class="hint">Delete “{deleting.title}” permanently? Its memories will stay on the board.</p>
   {:else if selected}
     {@render details(selected)}
   {:else}
@@ -403,7 +397,7 @@
       >
         {busy ? "Saving…" : accepting ? "Accept & save" : "Save theme"}
       </button>
-    {:else if confirmation === "review"}
+    {:else if requesting}
       <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>
       <button
         type="button"
@@ -416,56 +410,44 @@
     {:else if selected}
       {const theme = $derived(selected)}
       {const target = $derived({ id: theme.id, updatedAt: theme.updatedAt })}
-      {#if confirmation === "delete"}
-        <button type="button" class="secondary-button" disabled={busy} onclick={back}>Back</button>
+      <button type="button" class="tool-button all" disabled={busy} onclick={() => select()}>
+        All themes
+      </button>
+      {#if theme.pending}
         <button
           type="button"
-          class="danger-button"
+          class="secondary-button"
           disabled={busy}
-          onclick={() => void save({ ...target, action: "delete" })}
+          onclick={() => void save({ ...target, action: "keep" })}
         >
-          Delete permanently
+          Keep current
         </button>
-      {:else}
-        <button type="button" class="tool-button all" disabled={busy} onclick={() => select()}>
-          All themes
-        </button>
-        {#if theme.pending}
-          <button
-            type="button"
-            class="secondary-button"
-            disabled={busy}
-            onclick={() => void save({ ...target, action: "keep" })}
-          >
-            Keep current
-          </button>
-          <button
-            type="button"
-            class="secondary-button"
-            disabled={busy || stale}
-            onclick={() => void save({ ...target, action: "split" })}
-          >
-            Keep both
-          </button>
-        {/if}
         <button
           type="button"
-          class={suggestion ? "secondary-button" : "card-button"}
-          disabled={busy}
-          onclick={() => edit(theme)}
+          class="secondary-button"
+          disabled={busy || stale}
+          onclick={() => void save({ ...target, action: "split" })}
         >
-          {theme.pending ? "Edit & save" : "Edit"}
+          Keep both
         </button>
-        {#if suggestion}
-          <button
-            type="button"
-            class="card-button"
-            disabled={busy || stale}
-            onclick={() => void save({ ...target, action: "accept" })}
-          >
-            Accept
-          </button>
-        {/if}
+      {/if}
+      <button
+        type="button"
+        class={suggestion ? "secondary-button" : "card-button"}
+        disabled={busy}
+        onclick={() => edit(theme)}
+      >
+        {theme.pending ? "Edit & save" : "Edit"}
+      </button>
+      {#if suggestion}
+        <button
+          type="button"
+          class="card-button"
+          disabled={busy || stale}
+          onclick={() => void save({ ...target, action: "accept" })}
+        >
+          Accept
+        </button>
       {/if}
     {:else}
       <button
@@ -474,7 +456,7 @@
         disabled={busy || !ready || loadError || !cards.length}
         onclick={() => {
           message = failure = "";
-          confirmation = "review";
+          requesting = true;
         }}
       >
         Review themes

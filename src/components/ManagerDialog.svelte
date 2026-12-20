@@ -29,6 +29,12 @@
   const headingId = $props.id();
   let content: HTMLDivElement;
 
+  // Some phone keyboards resize the panel after the browser has already focused the field.
+  function revealFocus() {
+    const active = document.activeElement;
+    if (active && content?.contains(active)) active.scrollIntoView({ block: "nearest" });
+  }
+
   function startPage(heading: HTMLElement) {
     if (content) content.scrollTop = 0;
     heading.focus({ preventScroll: true });
@@ -59,7 +65,7 @@
       </button>
     {/if}
   </header>
-  <div class="content" bind:this={content}>
+  <div class="content" bind:this={content} bind:clientHeight={null, revealFocus}>
     {@render children()}
   </div>
   <footer>
@@ -111,6 +117,10 @@
     padding: var(--pad);
     font-size: 0.94rem;
     line-height: 1.5;
+  }
+
+  .content :global(:is(input, select, textarea)) {
+    scroll-margin-block: 0.6rem;
   }
 
   .content :global(.stack) {

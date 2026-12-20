@@ -290,6 +290,62 @@ async function manage(page: Page, name: "Tags & topics" | "Living Themes") {
   await expect(page.getByRole("dialog", { name })).toBeVisible();
 }
 
+test("Escape backs out of a deletion without losing the edit and returns to Board tools", async ({
+  page,
+}) => {
+  await signIn(page);
+  const tools = button(page, "Board tools");
+  await tools.press("Enter");
+  await button(page, "Tags & topics").press("Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Walks$/i }).press("Enter");
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Night walks");
+  await button(page, "Delete").press("Enter");
+  await expect(button(page, "Delete permanently")).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(name).toHaveValue("Night walks");
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(tools).toBeFocused();
+});
+
+test("a tag removed in a second session cannot be deleted twice or recreated by saving a draft", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await manage(page, "Tags & topics");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Walks$/i }).click();
+  const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Night walks");
+  await button(page, "Delete").click();
+  await expect(dialog).toContainText("2 memories");
+  // Separate contexts keep the two boards' live streams off the same HTTP/1 connection pool.
+  const other = await browser.newPage({ baseURL });
+  await other.route(
+    (url) => url.origin !== baseURL,
+    (route) => route.abort(),
+  );
+  await manage(other, "Tags & topics");
+  await other
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Walks$/i })
+    .click();
+  await button(other, "Delete").click();
+  await button(other, "Delete permanently").click();
+  await expect(other.getByRole("dialog").getByRole("status")).toContainText("Deleted");
+  await other.close();
+  await expect(dialog.getByRole("alert")).toContainText("removed");
+  await expect(button(page, "Delete permanently")).toBeDisabled();
+  await button(page, "Back").click();
+  await expect(name).toHaveValue("Night walks");
+  await expect(button(page, "Save changes")).toBeDisabled();
+});
+
 test("review a merge, go back and keep one existing tag on every affected memory", async ({
   page,
 }) => {
@@ -377,6 +433,7 @@ test.describe("Phone management", () => {
     await checkKeyboard(
       page,
       "Edit topic above keyboard",
+      description,
       button(page, "Cancel"),
       button(page, "Save changes"),
     );

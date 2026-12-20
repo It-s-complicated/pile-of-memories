@@ -14,6 +14,7 @@
   import { getErrorMessage } from "#lib/errors.js";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
+  import DeleteAction from "./DeleteAction.svelte";
 
   let {
     labels,
@@ -45,13 +46,15 @@
 
   let page = $state<"catalog" | "edit" | "merge">("catalog");
   let confirming = $state(false);
-  let editing = $state.raw<ManagedLabel>();
-  let labelForm = $derived(editing ? saveLabel.for(editing.id) : saveLabel);
+  let editingId = $state<string>();
+  let editing = $derived(labels.find((label) => label.id === editingId));
+  let removed = $derived(!!editingId && !editing);
+  let labelForm = $derived(editingId ? saveLabel.for(editingId) : saveLabel);
   let kind = $derived(labelForm.fields.kind.value() ?? filter);
   let failure = $state("");
   let message = $state("");
   let busy = $derived(labelForm.pending > 0 || deleteLabel.pending > 0 || mergeLabels.pending > 0);
-  let available = $derived(ready && !loadError && !busy);
+  let available = $derived(ready && !loadError && !busy && !removed);
 
   let sourceSearch = $state("");
   let choices = $derived(
@@ -74,12 +77,12 @@
   let title = $derived.by(() => {
     if (page === "catalog") return "Tags & topics";
     if (page === "merge") return confirming ? "Review merge" : `Merge ${filter}s`;
-    return `${confirming ? "Delete" : editing ? "Edit" : "New"} ${filter}`;
+    return `${editingId ? "Edit" : "New"} ${filter}`;
   });
 
   function showCatalog() {
     labelForm.element?.reset();
-    editing = undefined;
+    editingId = undefined;
     page = "catalog";
     confirming = false;
     failure = message = "";
@@ -99,7 +102,7 @@
   }
 
   function edit(label?: ManagedLabel) {
-    editing = label;
+    editingId = label?.id;
     labelForm.fields.set({
       id: label?.id,
       name: label?.name ?? "",
@@ -119,7 +122,7 @@
   async function save(
     form: RemoteFormEnhanceInstance<z.input<typeof saveLabelSchema>, ManagedLabel>,
   ) {
-    if (form.pending > 1 || !ready || loadError) return;
+    if (form.pending > 1 || !ready || loadError || removed) return;
     failure = "";
     try {
       if (!(await form.submit().updates())) return;
@@ -149,12 +152,12 @@
 
   async function remove() {
     if (!editing || !available) return;
+    const { id, name } = editing;
     failure = "";
     try {
-      await deleteLabel({ id: editing.id });
-      finish(`Deleted “${editing.name}”. Its memories were kept.`);
+      await deleteLabel({ id });
+      finish(`Deleted “${name}”. Its memories were kept.`);
     } catch (caught) {
-      confirming = false;
       failure = getErrorMessage(caught, "Could not delete. Please try again.");
     }
   }
@@ -205,7 +208,7 @@
 
 {#snippet editor()}
   <form class="stack" id={formId} {...labelForm.enhance(save)}>
-    {#if editing}<input {...labelForm.fields.id.as("hidden", editing.id)} />{/if}
+    {#if editingId}<input {...labelForm.fields.id.as("hidden", editingId)} />{/if}
     <label class="memory-field">
       <span>Name</span>
       <input
@@ -229,9 +232,9 @@
         rows="5"
         maxlength={MAX_LABEL_DESCRIPTION_LENGTH}
         disabled={busy}
-        aria-describedby="description-help"></textarea>
+        aria-describedby={`${formId}-help`}></textarea>
     </label>
-    <p id="description-help" class="hint">
+    <p id={`${formId}-help`} class="hint">
       Describe what belongs here. Leave this blank to suggest labels by name alone.
     </p>
     {#if editing}
@@ -348,13 +351,15 @@
   done={page === "catalog"}
   oncancel={back}
   {message}
-  failure={failure ||
-    (page === "edit" && !confirming
-      ? labelForm.fields
-          .allIssues()
-          ?.map((issue) => issue.message)
-          .join(" ")
-      : "")}
+  failure={removed
+    ? "This label was removed. Copy any edits into a new label."
+    : failure ||
+      (page === "edit"
+        ? labelForm.fields
+            .allIssues()
+            ?.map((issue) => issue.message)
+            .join(" ")
+        : "")}
 >
   {#if loadError || (ready && !connected)}
     <div class="connection">
@@ -381,16 +386,7 @@
       </div>
     {/if}
   {:else}
-    <div hidden={confirming}>
-      {@render editor()}
-    </div>
-    {#if confirming && editing}
-      <p class="hint">
-        Remove “{editing.name}” from {editing.usageCount}
-        {editing.usageCount === 1 ? "memory" : "memories"}, including archived ones? The memories
-        stay. Deleting the {filter} cannot be undone.
-      </p>
-    {/if}
+    {@render editor()}
   {/if}
 
   {#snippet actions()}
@@ -408,30 +404,22 @@
       </button>
     {:else if confirming}
       <button type="button" class="secondary-button" onclick={back} disabled={busy}>Back</button>
-      {#if page === "merge"}
-        <button
-          type="button"
-          class="card-button"
-          onclick={merge}
-          disabled={!available || !canMerge}
-        >
-          {busy ? "Merging…" : `Merge ${filter}s`}
-        </button>
-      {:else}
-        <button type="button" class="danger-button" onclick={remove} disabled={!available}>
-          Delete permanently
-        </button>
-      {/if}
+      <button type="button" class="card-button" onclick={merge} disabled={!available || !canMerge}>
+        {busy ? "Merging…" : `Merge ${filter}s`}
+      </button>
     {:else}
-      {#if editing}
-        <button
-          type="button"
-          class="danger-button delete"
-          onclick={() => (confirming = true)}
-          disabled={!available}
-        >
-          Delete
-        </button>
+      {#if editingId}
+        <div class="delete">
+          <DeleteAction disabled={!available} ondelete={remove}>
+            {#if editing}
+              Remove “{editing.name}” from {editing.usageCount}
+              {editing.usageCount === 1 ? "memory" : "memories"}, including archived ones? The
+              memories stay. Deleting the {editing.kind} cannot be undone.
+            {:else}
+              This label was removed.
+            {/if}
+          </DeleteAction>
+        </div>
       {/if}
       <button type="button" class="secondary-button" onclick={back} disabled={busy}>Cancel</button>
       {#if page === "merge"}
@@ -445,7 +433,7 @@
         </button>
       {:else}
         <button type="submit" form={formId} class="card-button" disabled={!available}>
-          {busy ? "Saving…" : editing ? "Save changes" : `Create ${kind}`}
+          {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
         </button>
       {/if}
     {/if}
