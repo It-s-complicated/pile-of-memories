@@ -12,8 +12,23 @@
   let open = $state(false);
 </script>
 
-<button bind:this={trigger} type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories || (!board.activeCards.length && !board.activeThemes.length && !filters.count)}>
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+<button
+  bind:this={trigger}
+  type="button"
+  class="tool-button"
+  popovertarget={id}
+  disabled={!board.canOpenMemories ||
+    (!board.activeCards.length && !board.activeThemes.length && !filters.count)}
+>
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.7"
+    aria-hidden="true"
+  >
     <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
     <circle cx="9" cy="7" r="3" />
     <circle cx="15" cy="17" r="3" />
@@ -21,26 +36,39 @@
   Filters
 </button>
 
-<form {id} class="control-panel choices-panel" popover="auto" aria-label="Filter memories"
+<form
+  {id}
+  class="control-panel choices-panel"
+  popover="auto"
+  aria-label="Filter memories"
   ontoggle={(event) => (open = event.newState === "open")}
   {@attach open && !board.listOpen ? fitKeyboard : undefined}
   onsubmit={(event) => {
     event.preventDefault();
     event.currentTarget.hidePopover();
-  }}>
+  }}
+>
   <div class="choices">
     {#if !board.listOpen}
       <label class="memory-field">
         <span>Search memories</span>
-        <input type="search" placeholder="Title, text, tag or topic" bind:value={filters.search} enterkeyhint="search" />
+        <input
+          type="search"
+          placeholder="Title, text, tag or topic"
+          bind:value={filters.search}
+          enterkeyhint="search"
+        />
       </label>
     {/if}
     <fieldset>
       <legend>Card type</legend>
       {#each cardKindSchema.options as kind (kind)}
         <label>
-          <input type="checkbox" checked={filters.settings.kinds.includes(kind)}
-            onchange={() => filters.update({ kinds: toggled(filters.settings.kinds, kind) })} />
+          <input
+            type="checkbox"
+            checked={filters.settings.kinds.includes(kind)}
+            onchange={() => filters.update({ kinds: toggled(filters.settings.kinds, kind) })}
+          />
           {cardKindLabels[kind]}
         </label>
       {/each}
@@ -50,8 +78,11 @@
         <legend>Tags &amp; topics · match any</legend>
         {#each filters.availableTags as tag (tag)}
           <label>
-            <input type="checkbox" checked={filters.settings.tags.includes(tag)}
-              onchange={() => filters.update({ tags: toggled(filters.settings.tags, tag) })} />
+            <input
+              type="checkbox"
+              checked={filters.settings.tags.includes(tag)}
+              onchange={() => filters.update({ tags: toggled(filters.settings.tags, tag) })}
+            />
             {tag}
           </label>
         {/each}
@@ -62,10 +93,14 @@
         <legend>Selected themes</legend>
         {#each filters.themes as theme (theme.id)}
           <label>
-            <input type="checkbox" checked onchange={() => {
-              filters.toggleTheme(theme.id);
-              showResults.focus();
-            }} />
+            <input
+              type="checkbox"
+              checked
+              onchange={() => {
+                filters.toggleTheme(theme.id);
+                showResults.focus();
+              }}
+            />
             {theme.title}
           </label>
         {/each}
@@ -73,11 +108,21 @@
     {/if}
   </div>
   <footer>
-    <button type="button" class="tool-button" disabled={!filters.count} onclick={() => {
-      filters.reset();
-      showResults.focus();
-    }}>Clear all</button>
-    <button bind:this={showResults} type="submit" class="card-button">Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}</button>
+    <button
+      type="button"
+      class="tool-button"
+      disabled={!filters.count}
+      onclick={() => {
+        filters.reset();
+        showResults.focus();
+      }}
+    >
+      Clear all
+    </button>
+    <button bind:this={showResults} type="submit" class="card-button">
+      Show {filters.results.length}
+      {filters.results.length === 1 ? "memory" : "memories"}
+    </button>
   </footer>
 </form>
 

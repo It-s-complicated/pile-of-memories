@@ -63,9 +63,12 @@
     if (busy || !ready || !sources.length || !targetName) return;
     const name = targetName;
     const names = sources.map((label) => `“${label.name}”`).join(", ");
-    if (!confirm(
-      `Replace ${names} with “${name}” on all cards, including archived cards? This deletes the selected labels and their descriptions. This cannot be undone.`,
-    )) return;
+    if (
+      !confirm(
+        `Replace ${names} with “${name}” on all cards, including archived cards? This deletes the selected labels and their descriptions. This cannot be undone.`,
+      )
+    )
+      return;
     saveError = "";
     try {
       await mergeLabels({
@@ -97,12 +100,14 @@
     focusName += 1;
   }
 
-  async function save(form: RemoteFormEnhanceInstance<z.input<typeof saveLabelSchema>, ManagedLabel>): Promise<void> {
+  async function save(
+    form: RemoteFormEnhanceInstance<z.input<typeof saveLabelSchema>, ManagedLabel>,
+  ): Promise<void> {
     if (form.pending > 1 || !ready) return;
     saveError = "";
     status = "";
     try {
-      if (!await form.submit().updates()) return;
+      if (!(await form.submit().updates())) return;
       filter = form.result?.kind ?? kind;
       edit();
       status = "Saved. New enrichment requests will use this definition.";
@@ -115,9 +120,12 @@
   async function remove(): Promise<void> {
     if (!editingLabel || busy || !ready) return;
     const label = editingLabel;
-    if (!confirm(
-      `Delete “${label.name}”? This removes it from ${label.usageCount} cards, including archived cards. The cards themselves are kept. This cannot be undone.`,
-    )) return;
+    if (
+      !confirm(
+        `Delete “${label.name}”? This removes it from ${label.usageCount} cards, including archived cards. The cards themselves are kept. This cannot be undone.`,
+      )
+    )
+      return;
     saveError = "";
     status = "";
     try {
@@ -141,7 +149,10 @@
 >
   <header class="manager-header">
     <h2 id="labels-title">Tags &amp; topics</h2>
-    <p>Tags organize broad areas. Topics describe specific subjects. Define both to guide AI suggestions.</p>
+    <p>
+      Tags organize broad areas. Topics describe specific subjects. Define both to guide AI
+      suggestions.
+    </p>
     <button type="button" class="secondary-button" onclick={onclose} disabled={busy}>Done</button>
   </header>
 
@@ -172,7 +183,10 @@
                 disabled={label.id === targetId}
               />
               {label.name}
-              <span class="usage">{label.usageCount} {label.usageCount === 1 ? "card" : "cards"}</span>
+              <span class="usage">
+                {label.usageCount}
+                {label.usageCount === 1 ? "card" : "cards"}
+              </span>
             </label>
           {/each}
         </div>
@@ -193,8 +207,8 @@
         </label>
       {/if}
       <p class="field-help">
-        Active and archived cards keep one copy of the chosen {filter}. To find a replaced name later,
-        it must appear in the card’s title, text or remaining labels.
+        Active and archived cards keep one copy of the chosen {filter}. To find a replaced name
+        later, it must appear in the card’s title, text or remaining labels.
       </p>
       {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
       <footer>
@@ -206,7 +220,9 @@
             merging = false;
             saveError = "";
           }}
-        >Cancel</button>
+        >
+          Cancel
+        </button>
         <button type="submit" class="card-button" disabled={busy || !sources.length || !targetName}>
           {busy ? "Merging…" : `Merge ${filter}s`}
         </button>
@@ -216,89 +232,132 @@
     <div class="manager-body">
       <section class="catalog" aria-label="Label catalog">
         <div class="catalog-controls" aria-label="Label type">
-          <button type="button" class="chip-button" aria-pressed={filter === "tag"} onclick={() => (filter = "tag")}>
+          <button
+            type="button"
+            class="chip-button"
+            aria-pressed={filter === "tag"}
+            onclick={() => (filter = "tag")}
+          >
             Tags · {labels.filter(({ kind }) => kind === "tag").length}
           </button>
-          <button type="button" class="chip-button" aria-pressed={filter === "topic"} onclick={() => (filter = "topic")}>
+          <button
+            type="button"
+            class="chip-button"
+            aria-pressed={filter === "topic"}
+            onclick={() => (filter = "topic")}
+          >
             Topics · {labels.filter(({ kind }) => kind === "topic").length}
           </button>
-          <button type="button" class="secondary-button" onclick={() => edit()} disabled={busy}>New {filter}</button>
+          <button type="button" class="secondary-button" onclick={() => edit()} disabled={busy}>
+            New {filter}
+          </button>
           <button
             type="button"
             class="secondary-button"
             onclick={startMerge}
             disabled={busy || !visibleLabels.length}
-          >Merge {filter}s</button>
+          >
+            Merge {filter}s
+          </button>
         </div>
         {#if visibleLabels.length}
           <ul class="label-list">
             {#each visibleLabels as label (label.id)}
               <li>
                 <div>
-                  <span class={["label-name", { primary: label.kind === "tag" }]}
-                    style:--label-color={label.kind === "tag" ? getPrimaryTagAccent(label.name) : getTopicTagColor(label.name)}
-                  >{label.name}</span>
-                  <span class="usage">{label.usageCount} {label.usageCount === 1 ? "card" : "cards"}</span>
+                  <span
+                    class={["label-name", { primary: label.kind === "tag" }]}
+                    style:--label-color={label.kind === "tag"
+                      ? getPrimaryTagAccent(label.name)
+                      : getTopicTagColor(label.name)}
+                  >
+                    {label.name}
+                  </span>
+                  <span class="usage">
+                    {label.usageCount}
+                    {label.usageCount === 1 ? "card" : "cards"}
+                  </span>
                 </div>
                 <p>{label.description || "No description yet — AI uses the name only."}</p>
-                <button type="button" class="secondary-button" aria-label={`Edit ${label.kind} ${label.name}`} onclick={() => edit(label)} disabled={busy}>Edit</button>
+                <button
+                  type="button"
+                  class="secondary-button"
+                  aria-label={`Edit ${label.kind} ${label.name}`}
+                  onclick={() => edit(label)}
+                  disabled={busy}
+                >
+                  Edit
+                </button>
               </li>
             {/each}
           </ul>
         {:else}
-          <p>No {filter === "tag" ? "tags" : "topics"} yet. Create one to start organizing your cards.</p>
+          <p>
+            No {filter === "tag" ? "tags" : "topics"} yet. Create one to start organizing your cards.
+          </p>
         {/if}
       </section>
 
       {#key editingId}
-      <form class="label-form" {...labelForm.enhance(save)}>
-        {#if editingId}<input {...labelForm.fields.id.as("hidden", editingId)} />{/if}
-        <h3>{editingId ? "Edit" : "New"} {kind}</h3>
-        <fieldset disabled={busy}>
-          <label class="memory-field">
-            <span>Name</span>
-            <input
-              {...labelForm.fields.name.as("text")}
-              maxlength={MAX_LABEL_LENGTH}
-              required
-              {@attach (input) => { if (focusName) input.focus(); }}
-            />
-          </label>
-          <label class="memory-field">
-            <span>Type</span>
-            <select {...labelForm.fields.kind.as("select", filter)}>
-              <option value="tag">Tag — broad area</option>
-              <option value="topic">Topic — specific subject</option>
-            </select>
-          </label>
-          <label class="memory-field">
-            <span>Enrichment description</span>
-            <textarea {...labelForm.fields.description.as("text", "")} rows="7" maxlength={MAX_LABEL_DESCRIPTION_LENGTH}
-              aria-describedby="label-description-help"
-            ></textarea>
-          </label>
-          <p id="label-description-help" class="field-help">
-            Explain what belongs here and what does not. Optional: without a description, AI uses the name only.
-          </p>
-          {#if editingId}
-            <p class="field-help">Renaming or changing type updates every assigned card, including archived cards.</p>
-          {/if}
-        </fieldset>
-        {#each labelForm.fields.allIssues() ?? [] as issue (issue)}
-          <p class="error" role="alert">{issue.message}</p>
-        {/each}
-        {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
-        {#if status}<p class="field-help" role="status">{status}</p>{/if}
-        <footer>
-          {#if editingId}
-            <button type="button" class="danger-button" onclick={remove} disabled={busy}>Delete {editingLabel?.kind ?? kind}</button>
-            <button type="button" class="secondary-button" onclick={() => edit()} disabled={busy}>Cancel edit</button>
-          {/if}
-          <button type="submit" class="card-button" disabled={busy}>
-            {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
-          </button>
-        </footer>
-      </form>
+        <form class="label-form" {...labelForm.enhance(save)}>
+          {#if editingId}<input {...labelForm.fields.id.as("hidden", editingId)} />{/if}
+          <h3>{editingId ? "Edit" : "New"} {kind}</h3>
+          <fieldset disabled={busy}>
+            <label class="memory-field">
+              <span>Name</span>
+              <input
+                {...labelForm.fields.name.as("text")}
+                maxlength={MAX_LABEL_LENGTH}
+                required
+                {@attach (input) => {
+                  if (focusName) input.focus();
+                }}
+              />
+            </label>
+            <label class="memory-field">
+              <span>Type</span>
+              <select {...labelForm.fields.kind.as("select", filter)}>
+                <option value="tag">Tag — broad area</option>
+                <option value="topic">Topic — specific subject</option>
+              </select>
+            </label>
+            <label class="memory-field">
+              <span>Enrichment description</span>
+              <textarea
+                {...labelForm.fields.description.as("text", "")}
+                rows="7"
+                maxlength={MAX_LABEL_DESCRIPTION_LENGTH}
+                aria-describedby="label-description-help"></textarea>
+            </label>
+            <p id="label-description-help" class="field-help">
+              Explain what belongs here and what does not. Optional: without a description, AI uses
+              the name only.
+            </p>
+            {#if editingId}
+              <p class="field-help">
+                Renaming or changing type updates every assigned card, including archived cards.
+              </p>
+            {/if}
+          </fieldset>
+          {#each labelForm.fields.allIssues() ?? [] as issue (issue)}
+            <p class="error" role="alert">{issue.message}</p>
+          {/each}
+          {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+          {#if status}<p class="field-help" role="status">{status}</p>{/if}
+          <footer>
+            {#if editingId}
+              <button type="button" class="danger-button" onclick={remove} disabled={busy}>
+                Delete {editingLabel?.kind ?? kind}
+              </button>
+              <button type="button" class="secondary-button" onclick={() => edit()} disabled={busy}>
+                Cancel edit
+              </button>
+            {/if}
+            <button type="submit" class="card-button" disabled={busy}>
+              {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
+            </button>
+          </footer>
+        </form>
       {/key}
     </div>
   {/if}

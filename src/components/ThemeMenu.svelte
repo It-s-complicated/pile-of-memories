@@ -13,13 +13,28 @@
 </script>
 
 <button type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories}>
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+  <svg
+    width="18"
+    height="18"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.7"
+    aria-hidden="true"
+  >
     <path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1V5Zm8 1v14" />
   </svg>
   Themes
 </button>
 
-<div {id} bind:this={panel} class="control-panel choices-panel" popover="auto" role="group" aria-label="Filter by theme">
+<div
+  {id}
+  bind:this={panel}
+  class="control-panel choices-panel"
+  popover="auto"
+  role="group"
+  aria-label="Filter by theme"
+>
   <div class="theme-choices">
     <h2>Living Themes</h2>
     {#if board.activeThemes.length}
@@ -28,25 +43,42 @@
     {#each board.activeThemes as theme (theme.id)}
       <div class="theme-entry">
         <label>
-          <input type="checkbox" checked={filters.settings.themeIds.includes(theme.id)}
-            onchange={() => filters.toggleTheme(theme.id)} />
+          <input
+            type="checkbox"
+            checked={filters.settings.themeIds.includes(theme.id)}
+            onchange={() => filters.toggleTheme(theme.id)}
+          />
           <span>{theme.title}</span>
           <span class="count">{theme.cardIds.length}</span>
         </label>
-        <button type="button" class="tool-button" aria-label={`Read ${theme.title}`} onclick={() => readTheme(theme.id)}>Read</button>
+        <button
+          type="button"
+          class="tool-button"
+          aria-label={`Read ${theme.title}`}
+          onclick={() => readTheme(theme.id)}
+        >
+          Read
+        </button>
       </div>
     {:else}
-      <p>{board.themesReady ? "No active themes yet. Create one or review suggestions in Living Themes." : "Waiting for themes…"}</p>
+      <p>
+        {board.themesReady
+          ? "No active themes yet. Create one or review suggestions in Living Themes."
+          : "Waiting for themes…"}
+      </p>
     {/each}
   </div>
   <footer>
     {#if board.activeThemes.length}
       <button class="tool-button" type="button" onclick={() => readTheme()}>Manage themes</button>
       <button class="card-button" type="button" popovertarget={id} popovertargetaction="hide">
-        Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}
+        Show {filters.results.length}
+        {filters.results.length === 1 ? "memory" : "memories"}
       </button>
     {:else}
-      <button class="tool-button" type="button" popovertarget={id} popovertargetaction="hide">Close</button>
+      <button class="tool-button" type="button" popovertarget={id} popovertargetaction="hide">
+        Close
+      </button>
       <button class="card-button" type="button" onclick={() => readTheme()}>Manage themes</button>
     {/if}
   </footer>

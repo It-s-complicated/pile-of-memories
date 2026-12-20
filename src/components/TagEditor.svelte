@@ -29,9 +29,14 @@
     ),
   );
 
-  let unavailableLabels = $derived(ready ? value.filter(
-    (selected) => !suggestions.some((suggestion) => suggestion.toLowerCase() === selected.toLowerCase()),
-  ) : []);
+  let unavailableLabels = $derived(
+    ready
+      ? value.filter(
+          (selected) =>
+            !suggestions.some((suggestion) => suggestion.toLowerCase() === selected.toLowerCase()),
+        )
+      : [],
+  );
 
   function addLabel(): void {
     if (!availableSuggestions.includes(input)) return;
@@ -64,7 +69,10 @@
     </ul>
   {/if}
   {#if unavailableLabels.length}
-    <p role="status">No longer available as {kind === "tag" ? "tags" : "topics"}: {unavailableLabels.join(", ")}. Remove these selections and choose current labels below.</p>
+    <p role="status">
+      No longer available as {kind === "tag" ? "tags" : "topics"}: {unavailableLabels.join(", ")}.
+      Remove these selections and choose current labels below.
+    </p>
   {/if}
   <div class="tag-input">
     <select {id} bind:value={input} disabled={availableSuggestions.length === 0}>
@@ -73,7 +81,9 @@
         <option value={suggestion}>{suggestion}</option>
       {/each}
     </select>
-    <button type="button" onclick={addLabel} disabled={!availableSuggestions.includes(input)}>Add</button>
+    <button type="button" onclick={addLabel} disabled={!availableSuggestions.includes(input)}>
+      Add
+    </button>
   </div>
 </div>
 

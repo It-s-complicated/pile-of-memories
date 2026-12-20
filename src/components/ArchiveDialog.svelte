@@ -2,7 +2,14 @@
   import type { Card } from "../lib/card";
   import { showModal } from "../lib/dialog";
 
-  let { cards, busy, error, onrestore, ondelete, onclose }: {
+  let {
+    cards,
+    busy,
+    error,
+    onrestore,
+    ondelete,
+    onclose,
+  }: {
     cards: Card[];
     busy: boolean;
     error: string;
@@ -35,13 +42,17 @@
                 class="secondary-button"
                 disabled={busy}
                 onclick={() => onrestore(card.id)}
-              >Restore</button>
+              >
+                Restore
+              </button>
               <button
                 type="button"
                 class="danger-button"
                 disabled={busy}
                 onclick={() => ondelete(card.id, card.title)}
-              >Delete permanently</button>
+              >
+                Delete permanently
+              </button>
             </div>
           </li>
         {/each}

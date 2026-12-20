@@ -10,13 +10,17 @@
     class="chip-button"
     onclick={board.cancelLayout}
     disabled={board.savingLayout}
-  >Cancel</button>
+  >
+    Cancel
+  </button>
   <button
     type="button"
     class="card-button"
     onclick={board.applyLayout}
     disabled={board.savingLayout || board.layoutStale}
-  >{board.savingLayout ? "Saving…" : "Apply layout"}</button>
+  >
+    {board.savingLayout ? "Saving…" : "Apply layout"}
+  </button>
 </div>
 
 <style>

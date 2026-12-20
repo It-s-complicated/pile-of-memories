@@ -36,9 +36,15 @@
       <p class="catalog-label">Private collection · owner access</p>
       <h1 id="access-title">Pile of Memories</h1>
       <p class="access-copy">
-        This drawer belongs to one collector. Continue with the approved Pocket ID account to open it.
+        This drawer belongs to one collector. Continue with the approved Pocket ID account to open
+        it.
       </p>
-      <button class="card-button login-button" type="button" onclick={account.signIn} disabled={account.working}>
+      <button
+        class="card-button login-button"
+        type="button"
+        onclick={account.signIn}
+        disabled={account.working}
+      >
         {account.working ? "Redirecting…" : "Continue with Pocket ID"}
       </button>
       {#if account.authError}

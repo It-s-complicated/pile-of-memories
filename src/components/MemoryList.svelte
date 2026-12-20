@@ -27,10 +27,21 @@
   <header>
     <h2>Memory list</h2>
     <label class="memory-field">
-      <input bind:this={search} type="search" aria-label="Search memories" placeholder="Search title, text, tag or topic" bind:value={filters.search} />
+      <input
+        bind:this={search}
+        type="search"
+        aria-label="Search memories"
+        placeholder="Search title, text, tag or topic"
+        bind:value={filters.search}
+      />
     </label>
     <label class="memory-field">
-      <select aria-label="Sort memories" value={filters.settings.sort} onchange={(e) => filters.update({sort: e.currentTarget.value as MemoryListSettings["sort"]})}>
+      <select
+        aria-label="Sort memories"
+        value={filters.settings.sort}
+        onchange={(e) =>
+          filters.update({ sort: e.currentTarget.value as MemoryListSettings["sort"] })}
+      >
         <option value="updated-desc">Recently updated</option>
         <option value="updated-asc">Least recently updated</option>
         <option value="created-desc">Newest created</option>
@@ -42,53 +53,65 @@
   </header>
 
   {#if filters.results.length}
-      <ol class="memory-list">
-        {#each filters.results as card (card.id)}
-          <li>
-            <details>
-              <summary>
-                <span class="summary-layout">
-                  <span class="memory-summary">
-                    <strong>{card.title}</strong>
-                    <span>
-                      <span class="memory-kind">{cardKindLabels[card.kind]}</span>
-                      Updated <time datetime={card.updatedAt}>{dateFormatter.format(new Date(card.updatedAt))}</time>
-                      · Created <time datetime={card.createdAt}>{dateFormatter.format(new Date(card.createdAt))}</time>
-                    </span>
-                  </span>
-                  <span class="memory-tags">
-                    {#each card.tags as tag (tag.toLowerCase())}
-                      <span class="primary" style:--tag-color={getPrimaryTagAccent(tag)}>{tag}</span>
-                    {/each}
-                    {#each card.topics as topic (topic.toLowerCase())}
-                      <span style:--tag-color={getTopicTagColor(topic)}>{topic}</span>
-                    {/each}
-                    <ThemeLabel cardId={card.id} />
+    <ol class="memory-list">
+      {#each filters.results as card (card.id)}
+        <li>
+          <details>
+            <summary>
+              <span class="summary-layout">
+                <span class="memory-summary">
+                  <strong>{card.title}</strong>
+                  <span>
+                    <span class="memory-kind">{cardKindLabels[card.kind]}</span>
+                    Updated
+                    <time datetime={card.updatedAt}>
+                      {dateFormatter.format(new Date(card.updatedAt))}
+                    </time>
+                    · Created
+                    <time datetime={card.createdAt}>
+                      {dateFormatter.format(new Date(card.createdAt))}
+                    </time>
                   </span>
                 </span>
-              </summary>
-              <div class="memory-body">
-                {#if card.body}
-                  <div class="markdown"><MemoryMarkdown parsed={parseMarkdown(card.body)} /></div>
-                {:else}
-                  <p class="empty-body">No body text.</p>
-                {/if}
-                <button type="button" class="secondary-button" onclick={() => locate(card)}>
-                  Locate on board
-                </button>
-              </div>
-            </details>
-          </li>
-        {/each}
-      </ol>
+                <span class="memory-tags">
+                  {#each card.tags as tag (tag.toLowerCase())}
+                    <span class="primary" style:--tag-color={getPrimaryTagAccent(tag)}>{tag}</span>
+                  {/each}
+                  {#each card.topics as topic (topic.toLowerCase())}
+                    <span style:--tag-color={getTopicTagColor(topic)}>{topic}</span>
+                  {/each}
+                  <ThemeLabel cardId={card.id} />
+                </span>
+              </span>
+            </summary>
+            <div class="memory-body">
+              {#if card.body}
+                <div class="markdown"><MemoryMarkdown parsed={parseMarkdown(card.body)} /></div>
+              {:else}
+                <p class="empty-body">No body text.</p>
+              {/if}
+              <button type="button" class="secondary-button" onclick={() => locate(card)}>
+                Locate on board
+              </button>
+            </div>
+          </details>
+        </li>
+      {/each}
+    </ol>
   {:else}
     <div class="empty-list">
       {#if board.activeCards.length}
         <p>No memories match your search or filters.</p>
-        <button type="button" class="secondary-button" onclick={(event) => {
-          filters.reset();
-          if (!event.detail) search.focus();
-        }}>Show all memories</button>
+        <button
+          type="button"
+          class="secondary-button"
+          onclick={(event) => {
+            filters.reset();
+            if (!event.detail) search.focus();
+          }}
+        >
+          Show all memories
+        </button>
       {:else}
         <p>No memories yet. Use the + button to add one.</p>
       {/if}

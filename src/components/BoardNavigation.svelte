@@ -21,9 +21,12 @@
     <div>
       <h1>Pile of Memories</h1>
       <p role="status" aria-live={filters.search ? "off" : "polite"}>
-        {filters.count ? `${filters.results.length} of ${board.activeCards.length}` : board.activeCards.length}
+        {filters.count
+          ? `${filters.results.length} of ${board.activeCards.length}`
+          : board.activeCards.length}
         {board.activeCards.length === 1 ? "memory" : "memories"}
-        {#if !board.browseMode && !board.listOpen} · Arrange mode{/if}
+        {#if !board.browseMode && !board.listOpen}
+          · Arrange mode{/if}
       </p>
     </div>
     <BoardTools />
@@ -32,9 +35,19 @@
     <div class="selection">
       <span>{[filters.search.trim(), ...filters.labels].filter(Boolean).join(" · ")}</span>
       {#if !board.listOpen && filters.results.length}
-        <button type="button" class="tool-button" aria-label="Fit matching memories" title="Fit matching memories" onclick={board.fitResults}>Fit</button>
+        <button
+          type="button"
+          class="tool-button"
+          aria-label="Fit matching memories"
+          title="Fit matching memories"
+          onclick={board.fitResults}
+        >
+          Fit
+        </button>
       {/if}
-      <button type="button" class="tool-button" aria-label="Clear filters" onclick={clearFilters}>Clear</button>
+      <button type="button" class="tool-button" aria-label="Clear filters" onclick={clearFilters}>
+        Clear
+      </button>
     </div>
   {/if}
 </div>

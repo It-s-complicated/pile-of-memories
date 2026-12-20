@@ -32,7 +32,14 @@
   </svg>
 </button>
 
-<div id={popoverId} class="control-panel board-tools-popover" popover="auto" role="group" aria-label="Board tools" bind:this={popover}>
+<div
+  id={popoverId}
+  class="control-panel board-tools-popover"
+  popover="auto"
+  role="group"
+  aria-label="Board tools"
+  bind:this={popover}
+>
   <div class="board-tool-group">
     <button
       type="button"
@@ -48,8 +55,17 @@
       class="tool-button board-tool"
       onclick={() => select(board.openLabels)}
       disabled={!board.canEditBoard}
-    >Tags & topics</button>
-    <button type="button" class="tool-button board-tool" onclick={() => select(board.openThemes)} disabled={!board.canOpenMemories}>Living Themes</button>
+    >
+      Tags & topics
+    </button>
+    <button
+      type="button"
+      class="tool-button board-tool"
+      onclick={() => select(board.openThemes)}
+      disabled={!board.canOpenMemories}
+    >
+      Living Themes
+    </button>
   </div>
   {#if !board.listOpen}
     <div class="board-tool-group">
@@ -69,17 +85,29 @@
         class="tool-button board-tool"
         onclick={() => select(board.previewLayout)}
         disabled={!board.canReorganize}
-      >Reorganize</button>
+      >
+        Reorganize
+      </button>
     </div>
   {/if}
   <div class="board-tool-group">
-    <a class="tool-button board-tool" href="/export" download data-sveltekit-reload onclick={closePopover}>Export memories</a>
+    <a
+      class="tool-button board-tool"
+      href="/export"
+      download
+      data-sveltekit-reload
+      onclick={closePopover}
+    >
+      Export memories
+    </a>
     <button
       type="button"
       class="tool-button board-tool"
       onclick={() => select(account.signOut)}
       disabled={account.signingOut}
-    >{account.signingOut ? "Closing…" : "Sign out"}</button>
+    >
+      {account.signingOut ? "Closing…" : "Sign out"}
+    </button>
   </div>
 </div>
 

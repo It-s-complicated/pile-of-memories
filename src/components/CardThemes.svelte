@@ -3,8 +3,11 @@
   import { editTheme } from "#lib/themes.remote.js";
   import { getErrorMessage } from "#lib/errors.js";
 
-  let { cardId, themes, onopen }: { cardId: string; themes: Theme[]; onopen: (id: string) => void } =
-    $props();
+  let {
+    cardId,
+    themes,
+    onopen,
+  }: { cardId: string; themes: Theme[]; onopen: (id: string) => void } = $props();
   let choices = $derived(themes.filter((t) => !t.cardIds.includes(cardId)));
   let message = $state("");
   async function change(theme: Theme, include: boolean) {
@@ -33,8 +36,10 @@
         class="secondary-button"
         aria-label={`Remove from ${theme.title}`}
         disabled={!!editTheme.pending}
-        onclick={() => void change(theme, false)}>Remove</button
+        onclick={() => void change(theme, false)}
       >
+        Remove
+      </button>
     </div>
   {/each}
   {#if choices.length}

@@ -11,7 +11,12 @@
   import { getSharedMemoryBody } from "../lib/shared-memory";
   import { clearSharedMemoryUrl, openCapture } from "../lib/capture-navigation";
 
-  let { oncreate, onclose, initialDraft, saving = $bindable(false) }: {
+  let {
+    oncreate,
+    onclose,
+    initialDraft,
+    saving = $bindable(false),
+  }: {
     saving?: boolean;
     oncreate: (input: Omit<CaptureInput, "position">) => Promise<void>;
     onclose: () => void;
@@ -22,17 +27,27 @@
   let title = $state(draft?.title ?? "");
   let kind = $state<CardKind>(draft?.kind ?? "idea");
   let body = $state(
-    draft?.body ?? untrack(() => getSharedMemoryBody((page.shallow?.url ?? page.url).searchParams)) ?? "",
+    draft?.body ??
+      untrack(() => getSharedMemoryBody((page.shallow?.url ?? page.url).searchParams)) ??
+      "",
   );
   let saveAsNew = $state(false);
   let closing = $state(false);
   let persistenceError = $state("");
   const busy = $derived(saving || closing);
-  const canSave = $derived(!busy && !!body.trim() && body.length <= 8000 && (!draft || !!title.trim()));
+  const canSave = $derived(
+    !busy && !!body.trim() && body.length <= 8000 && (!draft || !!title.trim()),
+  );
   const draftLifecycle = createDraftLifecycle(() => {
     if (!draft?.exploration) return;
     const { sessionId, runId, ideaIndex, sourceCardCount } = draft.exploration;
-    void trackExplorationEvent({ sessionId, runId, ideaIndex, selectedCardCount: sourceCardCount, event: "draft_cancelled" }).catch(() => {});
+    void trackExplorationEvent({
+      sessionId,
+      runId,
+      ideaIndex,
+      selectedCardCount: sourceCardCount,
+      event: "draft_cancelled",
+    }).catch(() => {});
   });
 
   onMount(() => {
@@ -57,11 +72,15 @@
     saving = true;
     persistenceError = "";
     try {
-      await draftLifecycle.save((id) => oncreate({
-        id,
-        body,
-        ...(draft ? { title, kind, sourceIds: draft.sourceIds, exploration: draft.exploration } : {}),
-      }));
+      await draftLifecycle.save((id) =>
+        oncreate({
+          id,
+          body,
+          ...(draft
+            ? { title, kind, sourceIds: draft.sourceIds, exploration: draft.exploration }
+            : {}),
+        }),
+      );
     } catch (error) {
       // Back can change the URL while the request is pending. The board keeps this
       // editor mounted until the outcome is known so the original text survives.
@@ -118,16 +137,21 @@
         maxlength="8000"
         required
         disabled={busy}
-        {@attach focusCapture}
-      ></textarea>
+        {@attach focusCapture}></textarea>
     </label>
     {#if body.length > 8000}
-      <p role="alert">This text is {body.length} characters. Shorten it to 8,000 characters to save.</p>
+      <p role="alert">
+        This text is {body.length} characters. Shorten it to 8,000 characters to save.
+      </p>
     {/if}
     {#if persistenceError}<p role="alert">{persistenceError}</p>{/if}
     <footer>
-      <button type="button" class="secondary-button" disabled={busy} onclick={closeCapture}>Cancel</button>
-      <button type="submit" class="card-button" disabled={!canSave}>{saving ? "Saving…" : saveAsNew ? "Save as new memory" : "Save"}</button>
+      <button type="button" class="secondary-button" disabled={busy} onclick={closeCapture}>
+        Cancel
+      </button>
+      <button type="submit" class="card-button" disabled={!canSave}>
+        {saving ? "Saving…" : saveAsNew ? "Save as new memory" : "Save"}
+      </button>
     </footer>
   </form>
 </dialog>

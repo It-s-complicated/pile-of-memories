@@ -95,7 +95,9 @@
   {#if board.persistenceError}
     <BoardNotice message={board.persistenceError} role="alert" />
   {:else if board.memorySaved && !board.previewingLayout && !board.explorationSeedId}
-    <BoardNotice message={board.filters.count ? "Memory saved. Filters still apply." : "Memory saved"} />
+    <BoardNotice
+      message={board.filters.count ? "Memory saved. Filters still apply." : "Memory saved"}
+    />
   {:else if board.layoutStale && !board.savingLayout}
     <BoardNotice message="Board changed. Cancel and reorganize again." />
   {:else if board.reorganizeStatus}
