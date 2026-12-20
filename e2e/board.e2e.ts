@@ -353,27 +353,33 @@ test("review a merge, go back and keep one existing tag on every affected memory
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toBeVisible();
   await review(page, "Tag catalog");
-  await button(page, "Merge tags").click();
   const walks = dialog.getByRole("checkbox", { name: /Walks/ });
   await walks.check();
-  const search = dialog.getByRole("searchbox", { name: "Find tags to replace" });
+  const search = dialog.getByRole("searchbox", { name: "Find tags" });
   await search.fill("job");
   await expect(walks).toBeHidden();
-  await dialog.getByRole("checkbox", { name: /Job/ }).check();
+  await dialog.getByText("Job", { exact: true }).click();
+  await expect(dialog.getByRole("checkbox", { name: /Job/ })).toBeChecked();
   await search.clear();
   await expect(walks).toBeChecked();
+  const reviewSelected = dialog.getByRole("button", { name: /Review merge · 2/ });
+  await expect(reviewSelected).toBeEnabled();
+  await review(page, "Select labels in the catalog");
+  await page.setViewportSize({ width: 375, height: 700 });
+  await expect(reviewSelected).toBeInViewport({ ratio: 1 });
+  await review(page, "Review selected labels on a phone");
+  await reviewSelected.click();
   const target = dialog.getByRole("combobox", { name: "Merge into" });
   await target.selectOption({ label: "Project" });
-  await button(page, "Review merge").click();
   await expect(dialog).toContainText("Walks");
   await expect(dialog).toContainText("Job");
   await expect(dialog).toContainText("Project");
   await expect(dialog).toContainText("archived");
   await review(page, "Review tag merge");
   await button(page, "Back").click();
-  await expect(target.getByRole("option", { selected: true })).toHaveText("Project");
   await expect(walks).toBeChecked();
-  await button(page, "Review merge").click();
+  await reviewSelected.click();
+  await expect(target.getByRole("option", { selected: true })).toHaveText("Project");
   await button(page, "Merge tags").click();
   await expect(dialog.getByRole("status")).toContainText("Project");
   await expect(dialog.getByRole("button", { name: /^Walks$/i })).toHaveCount(0);
@@ -478,4 +484,27 @@ test.describe("Phone management", () => {
     await expect(button(page, "Harbour notes")).toBeVisible();
     await expect(button(page, "After dark")).toHaveCount(0);
   });
+});
+
+test("switch expanded themes without losing the catalog search or an edited reading", async ({
+  page,
+}) => {
+  await manage(page, "Living Themes");
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("searchbox", { name: "Find themes" });
+  await search.fill("Lantern ferry");
+  await button(page, "After dark").click();
+  await expect(button(page, "After dark")).toHaveAttribute("aria-expanded", "true");
+  await button(page, "On the water").click();
+  await expect(button(page, "After dark")).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog.getByRole("heading", { name: "On the water" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Along the pier");
+  await expect(button(page, "After dark")).toBeDisabled();
+  await review(page, "Edit a theme in the catalog");
+  await button(page, "Save theme").click();
+  await expect(dialog.getByRole("heading", { name: "Along the pier" })).toBeVisible();
+  await expect(search).toHaveValue("Lantern ferry");
+  await button(page, "Along the pier").click();
+  await expect(button(page, "Along the pier")).toHaveAttribute("aria-expanded", "false");
 });

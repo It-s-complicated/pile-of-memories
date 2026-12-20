@@ -363,6 +363,13 @@ filled-primary / outlined-topic color roles as card labels. Entrance: 160ms
 fade-rise (cubic-bezier(0.16, 1, 0.3, 1)); disabled under
 prefers-reduced-motion.
 
+### Management dialogs
+
+Both managers keep search, results and the open editor in one dialog. The selected row
+points down and the content below it uses a sheet background and an ink rule. Checkboxes
+beside tags and topics select merge sources independently of search. The footer follows
+the current task and stays above the phone keyboard.
+
 ### Memory list
 
 A searchable catalog with native sorting and expandable, hairline-separated rows.

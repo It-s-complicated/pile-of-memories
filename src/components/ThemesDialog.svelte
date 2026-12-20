@@ -11,6 +11,7 @@
   } from "#lib/themes.js";
   import { editTheme, reviewThemes } from "#lib/themes.remote.js";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
+  import InlinePanel from "./InlinePanel.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
   import DeleteAction from "./DeleteAction.svelte";
@@ -42,10 +43,12 @@
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
   let results = $derived(
-    themes.filter((theme) =>
-      [theme.title, theme.body, theme.pending?.title, theme.pending?.body].some((text) =>
-        text?.toLowerCase().includes(term),
-      ),
+    themes.filter(
+      (theme) =>
+        theme.id === selectedId ||
+        [theme.title, theme.body, theme.pending?.title, theme.pending?.body].some((text) =>
+          text?.toLowerCase().includes(term),
+        ),
     ),
   );
   let search = $state("");
@@ -128,7 +131,7 @@
       requesting = false;
       if (count) query = "";
       message = count
-        ? `${count} ${count === 1 ? "proposal" : "proposals"} ready for review.`
+        ? `${count} new ${count === 1 ? "proposal" : "proposals"} received.`
         : "No new changes to suggest.";
     } catch (e) {
       failure = getErrorMessage(e);
@@ -152,16 +155,46 @@
   </article>
 {/snippet}
 
+{#snippet editor(version: ThemeDraft)}
+  <InlinePanel label={original ? "Edit theme" : "New theme"}>
+    <form
+      class="stack"
+      id={formId}
+      onsubmit={(e) => {
+        e.preventDefault();
+        if (!draft?.title.trim()) return;
+        void save(
+          original
+            ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
+            : { action: "create", draft },
+        );
+      }}
+    >
+      {@render writing(version)}
+      {@render links(version)}
+    </form>
+  </InlinePanel>
+{/snippet}
+
 {#snippet catalog()}
   <div class="stack">
-    {#if loadError}
+    {#if loadError && !draft && !selected}
       <p role="alert">Could not load themes. Reconnect on the board.</p>
-    {:else if !ready}
+    {:else if !ready && !draft && !selected}
       <p class="hint" role="status">Loading themes…</p>
     {:else}
+      {#if draft && !selected}
+        {@render editor(draft)}
+      {/if}
       <label class="memory-field">
         <span>Find themes</span>
-        <input type="search" bind:value={query} placeholder="Title or synthesis" />
+        <input
+          type="search"
+          bind:value={query}
+          placeholder="Title or synthesis"
+          disabled={busy || !!draft}
+          oninput={() => select()}
+        />
       </label>
       {#each ["Review", "Active", "Hidden"] as status (status)}
         {const group = $derived(
@@ -183,9 +216,17 @@
                   : theme.status === "proposed"
                     ? "New proposal"
                     : undefined}
-                disabled={busy}
-                onclick={() => select(theme.id)}
+                disabled={busy || !!draft}
+                expanded={theme.id === selectedId}
+                onclick={() => select(theme.id === selectedId ? undefined : theme.id)}
               />
+              {#if theme.id === selectedId}
+                {#if draft}
+                  {@render editor(draft)}
+                {:else}
+                  <InlinePanel label={theme.title}>{@render details(theme)}</InlinePanel>
+                {/if}
+              {/if}
             {/each}
           </section>
         {/if}
@@ -354,24 +395,7 @@
   done={!draft && !requesting}
   wide={!!selected?.pending && !draft}
 >
-  {#if draft}
-    <form
-      class="stack"
-      id={formId}
-      onsubmit={(e) => {
-        e.preventDefault();
-        if (!draft?.title.trim()) return;
-        void save(
-          original
-            ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-            : { action: "create", draft },
-        );
-      }}
-    >
-      {@render writing(draft)}
-      {@render links(draft)}
-    </form>
-  {:else if requesting}
+  {#if requesting}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>
       <p class="hint">
@@ -380,8 +404,6 @@
         accepting it.
       </p>
     </div>
-  {:else if selected}
-    {@render details(selected)}
   {:else}
     {@render catalog()}
   {/if}

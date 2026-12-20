@@ -12,6 +12,7 @@
   import { saveLabel, deleteLabel, mergeLabels } from "#lib/labels.remote.js";
   import { toggled } from "#lib/memory-filters.svelte.js";
   import { getErrorMessage } from "#lib/errors.js";
+  import InlinePanel from "./InlinePanel.svelte";
   import ManagerDialog from "./ManagerDialog.svelte";
   import CatalogEntry from "./CatalogEntry.svelte";
   import DeleteAction from "./DeleteAction.svelte";
@@ -45,7 +46,6 @@
   );
 
   let page = $state<"catalog" | "edit" | "merge">("catalog");
-  let confirming = $state(false);
   let editingId = $state<string>();
   let editing = $derived(labels.find((label) => label.id === editingId));
   let removed = $derived(!!editingId && !editing);
@@ -56,10 +56,6 @@
   let busy = $derived(labelForm.pending > 0 || deleteLabel.pending > 0 || mergeLabels.pending > 0);
   let available = $derived(ready && !loadError && !busy && !removed);
 
-  let sourceSearch = $state("");
-  let choices = $derived(
-    group.filter((label) => label.name.toLowerCase().includes(sourceSearch.trim().toLowerCase())),
-  );
   let sourceIds = $state<string[]>([]);
   let targetId = $state("");
   let newName = $state("");
@@ -74,24 +70,35 @@
       !sourceIds.includes(targetId),
   );
 
-  let title = $derived.by(() => {
-    if (page === "catalog") return "Tags & topics";
-    if (page === "merge") return confirming ? "Review merge" : `Merge ${filter}s`;
-    return `${editingId ? "Edit" : "New"} ${filter}`;
-  });
+  let selecting = $derived(sourceIds.length > 0);
+  let title = $derived(page === "merge" ? "Review merge" : "Tags & topics");
+
+  function toggleSource(id: string) {
+    sourceIds = toggled(sourceIds, id);
+    if (targetId === id) targetId = "";
+    if (!sourceIds.length) clearSelection();
+    message = failure = "";
+  }
+
+  function clearSelection() {
+    sourceIds = [];
+    targetId = newName = description = "";
+  }
 
   function showCatalog() {
     labelForm.element?.reset();
     editingId = undefined;
     page = "catalog";
-    confirming = false;
+    clearSelection();
     failure = message = "";
   }
 
   function back() {
-    if (confirming) confirming = false;
-    else if (page === "catalog") onclose();
-    else showCatalog();
+    if (page === "merge") {
+      page = "catalog";
+      failure = "";
+    } else if (page === "edit" || selecting) showCatalog();
+    else onclose();
   }
 
   function finish(text: string) {
@@ -111,12 +118,6 @@
     });
     failure = message = "";
     page = "edit";
-  }
-
-  function startMerge() {
-    sourceIds = [];
-    sourceSearch = targetId = newName = description = failure = message = "";
-    page = "merge";
   }
 
   async function save(
@@ -152,7 +153,6 @@
       });
       finish(`Merged into “${name}”.`);
     } catch (caught) {
-      confirming = false;
       failure = getErrorMessage(caught, "Could not merge. Please try again.");
     }
   }
@@ -177,6 +177,7 @@
         <button
           type="button"
           class="tool-button"
+          disabled={page === "edit" || selecting}
           aria-pressed={filter === type}
           onclick={() => {
             filter = type;
@@ -190,18 +191,52 @@
     </div>
     <label class="memory-field">
       <span>Find {filter}s</span>
-      <input type="search" bind:value={query} placeholder="Name or description" />
+      <input
+        type="search"
+        bind:value={query}
+        placeholder="Name or description"
+        disabled={page === "edit"}
+      />
     </label>
+    {#if page === "edit" && !results.some((label) => label.id === editingId)}
+      <InlinePanel label={editingId ? "Edit label" : `New ${filter}`}>
+        {@render editor()}
+      </InlinePanel>
+    {:else if page === "catalog"}
+      <p class="hint">
+        {#if selecting}Select {filter}s to replace. Your choices stay selected when you search.{:else}Open
+          a {filter} to edit it, or check the {filter}s you want to merge.{/if}
+      </p>
+    {/if}
     <div>
       {#each results as label (label.id)}
-        <CatalogEntry
-          name={label.name}
-          kind={label.kind}
-          count={label.usageCount}
-          description={label.description || "No description yet"}
-          disabled={busy}
-          onclick={() => edit(label)}
-        />
+        <div class={["record", { checked: sourceIds.includes(label.id) }]}>
+          {#if page === "catalog"}
+            <label class="choice">
+              <input
+                type="checkbox"
+                id={`${formId}-${label.id}`}
+                aria-label={`Select ${label.kind} ${label.name}`}
+                checked={sourceIds.includes(label.id)}
+                disabled={!available}
+                onchange={() => toggleSource(label.id)}
+              />
+            </label>
+          {/if}
+          <CatalogEntry
+            name={label.name}
+            kind={label.kind}
+            count={label.usageCount}
+            description={label.description || "No description yet"}
+            selectFor={selecting ? `${formId}-${label.id}` : undefined}
+            disabled={page === "edit" || !available}
+            expanded={label.id === editingId}
+            onclick={() => edit(label)}
+          />
+        </div>
+        {#if label.id === editingId}
+          <InlinePanel label={`Edit ${filter}`}>{@render editor()}</InlinePanel>
+        {/if}
       {:else}
         <p class="hint">
           {term
@@ -253,44 +288,6 @@
   </form>
 {/snippet}
 
-{#snippet sourceList()}
-  <fieldset disabled={busy}>
-    <legend>Replace {filter}s · {sources.length} selected</legend>
-    <label class="memory-field">
-      <input
-        type="search"
-        aria-label={`Find ${filter}s to replace`}
-        placeholder="Find by name"
-        bind:value={sourceSearch}
-      />
-    </label>
-    {#if sources.length !== sourceIds.length}
-      <p role="alert">A selected {filter} is no longer available.</p>
-      <button type="button" class="secondary-button" onclick={() => (sourceIds = [])}>
-        Clear selection
-      </button>
-    {/if}
-    <div class="choices">
-      {#each choices as label (label.id)}
-        <label class="choice">
-          <input
-            type="checkbox"
-            checked={sourceIds.includes(label.id)}
-            onchange={() => (sourceIds = toggled(sourceIds, label.id))}
-            disabled={label.id === targetId}
-          />
-          {label.name}
-          <span class="usage">
-            {label.usageCount}
-            {label.usageCount === 1 ? "memory" : "memories"}
-          </span>
-        </label>
-      {:else}<p class="hint">No matching {filter}s.</p>
-      {/each}
-    </div>
-  </fieldset>
-{/snippet}
-
 {#snippet destination()}
   <label class="memory-field">
     <span>Merge into</span>
@@ -321,41 +318,37 @@
 
 {#snippet reviewMerge()}
   <div class="stack">
-    {#if canMerge}
-      <div>
-        <h3 class="label">Replace</h3>
-        {#each sources as source (source.id)}
-          <div class="summary">
-            <strong>{source.name}</strong>
-            <span class="usage">
-              {source.usageCount}
-              {source.usageCount === 1 ? "memory" : "memories"}
-            </span>
-          </div>
-        {/each}
-      </div>
-      <div>
-        <h3 class="label">Keep one {filter}</h3>
-        <strong>{targetName}</strong>
-        <p class="hint">{(target?.description ?? description) || "No description"}</p>
-      </div>
-      <p class="hint">
-        Active and archived memories keep one copy of “{targetName}”. This permanently deletes the
-        selected {sources.length === 1
-          ? filter + " and its description"
-          : filter + "s and their descriptions"}. This cannot be undone.
-      </p>
-    {:else}
-      <p role="alert">Your selection changed. Go back and choose the {filter}s again.</p>
-    {/if}
+    <p class="hint">
+      Active and archived memories keep one copy of “{targetName}”. Merging permanently deletes the
+      replaced {sources.length === 1
+        ? filter + " and its description"
+        : filter + "s and their descriptions"}.
+    </p>
+    <div>
+      <h3 class="label">Replace</h3>
+      {#each sources as source (source.id)}
+        <div class="summary">
+          <strong>{source.name}</strong>
+          <span class="usage">
+            {source.usageCount}
+            {source.usageCount === 1 ? "memory" : "memories"}
+          </span>
+        </div>
+      {/each}
+    </div>
+    <div>
+      <h3 class="label">Keep one {filter}</h3>
+      <strong>{targetName}</strong>
+      <p class="hint">{(target?.description ?? description) || "No description"}</p>
+    </div>
   </div>
 {/snippet}
 
 <ManagerDialog
-  section={page === "catalog" ? "Board tools" : "Tags & topics"}
+  section={page === "edit" ? `${editingId ? "Edit" : "New"} ${filter}` : "Board tools"}
   {title}
   {busy}
-  done={page === "catalog"}
+  done={page === "catalog" && !selecting}
   oncancel={back}
   {message}
   failure={removed ? "This label was removed. Copy any edits into a new label." : failure}
@@ -369,42 +362,49 @@
       </button>
     </div>
   {/if}
-  {#if page === "catalog"}
-    {#if ready && !loadError}
-      {@render catalog()}
-    {:else if !loadError}
-      <p class="hint" role="status">Loading tags and topics…</p>
+  {#if page === "merge"}
+    <div class="stack">
+      {@render destination()}
+      {#if canMerge}
+        {@render reviewMerge()}
+      {:else if sources.length !== sourceIds.length}
+        <p role="alert">Your selection changed. Go back and choose the {filter}s again.</p>
+      {:else}
+        <p class="hint">
+          Choose a destination for {sources.map((label) => label.name).join(", ")}.
+        </p>
+      {/if}
+    </div>
+  {:else if page === "edit" || (ready && !loadError)}
+    {#if sources.length !== sourceIds.length}
+      <p role="alert">A selected {filter} was removed. Clear the selection and try again.</p>
     {/if}
-  {:else if page === "merge"}
-    {#if confirming}
-      {@render reviewMerge()}
-    {:else}
-      <div class="stack">
-        {@render sourceList()}
-        {@render destination()}
-      </div>
-    {/if}
-  {:else}
-    {@render editor()}
+    {@render catalog()}
+  {:else if !loadError}
+    <p class="hint" role="status">Loading tags and topics…</p>
   {/if}
 
   {#snippet actions()}
-    {#if page === "catalog"}
-      <button
-        type="button"
-        class="secondary-button"
-        onclick={startMerge}
-        disabled={!available || !group.length}
-      >
-        Merge {filter}s
-      </button>
-      <button type="button" class="card-button" onclick={() => edit()} disabled={!available}>
-        New {filter}
-      </button>
-    {:else if confirming}
+    {#if page === "merge"}
       <button type="button" class="secondary-button" onclick={back} disabled={busy}>Back</button>
       <button type="button" class="card-button" onclick={merge} disabled={!available || !canMerge}>
         {busy ? "Merging…" : `Merge ${filter}s`}
+      </button>
+    {:else if selecting}
+      <button type="button" class="secondary-button" onclick={clearSelection}>
+        Clear selection
+      </button>
+      <button
+        type="button"
+        class="card-button"
+        disabled={!available || sources.length !== sourceIds.length}
+        onclick={() => (page = "merge")}
+      >
+        Review merge · {sources.length}
+      </button>
+    {:else if page === "catalog"}
+      <button type="button" class="card-button" onclick={() => edit()} disabled={!available}>
+        New {filter}
       </button>
     {:else}
       {#if editingId}
@@ -421,25 +421,31 @@
         </div>
       {/if}
       <button type="button" class="secondary-button" onclick={back} disabled={busy}>Cancel</button>
-      {#if page === "merge"}
-        <button
-          type="button"
-          class="card-button"
-          onclick={() => (confirming = true)}
-          disabled={!available || !canMerge}
-        >
-          Review merge
-        </button>
-      {:else}
-        <button type="submit" form={formId} class="card-button" disabled={!available}>
-          {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
-        </button>
-      {/if}
+      <button type="submit" form={formId} class="card-button" disabled={!available}>
+        {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
+      </button>
     {/if}
   {/snippet}
 </ManagerDialog>
 
 <style>
+  .record {
+    display: flex;
+    align-items: center;
+  }
+
+  .record.checked {
+    background: var(--ink-tint);
+  }
+
+  .record .choice {
+    flex: none;
+    width: var(--control-size);
+    justify-content: center;
+    align-self: stretch;
+    border-top: 1px solid var(--hairline);
+  }
+
   .kinds {
     display: flex;
     gap: 0.5rem;

@@ -7,6 +7,8 @@
     kind,
     description,
     count,
+    selectFor,
+    expanded,
     disabled,
     onclick,
   }: {
@@ -14,13 +16,15 @@
     kind?: LabelKind;
     description?: string;
     count: number;
+    selectFor?: string;
+    expanded: boolean;
     disabled: boolean;
     onclick: () => void;
   } = $props();
   const id = $props.id();
 </script>
 
-<button type="button" {disabled} {onclick} aria-describedby={id}>
+{#snippet content()}
   <span class="entry">
     {#if kind}
       <span
@@ -37,21 +41,32 @@
       {#if description}<span class="description">{description}</span>{/if}
     </span>
   </span>
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.5"
-    aria-hidden="true"
-  >
-    <path d="m6 3 5 5-5 5" />
-  </svg>
-</button>
+{/snippet}
+
+{#if selectFor}
+  <label for={selectFor}>{@render content()}</label>
+{:else}
+  <button type="button" {disabled} {onclick} aria-expanded={expanded} aria-describedby={id}>
+    {@render content()}
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      aria-hidden="true"
+    >
+      <path d="m6 3 5 5-5 5" />
+    </svg>
+  </button>
+{/if}
 
 <style>
-  button {
+  button,
+  label {
+    box-sizing: border-box;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 0.7rem;
@@ -66,9 +81,19 @@
     padding: 0.8rem 0.3rem;
   }
 
+  label:hover,
   button:is(:hover, :focus-visible):enabled {
     background: var(--ink-tint);
     outline-offset: -2px;
+  }
+
+  button[aria-expanded="true"] {
+    background: var(--ink-tint);
+    border-color: var(--theme-ink);
+  }
+
+  button[aria-expanded="true"] svg {
+    rotate: 90deg;
   }
 
   button:disabled {
