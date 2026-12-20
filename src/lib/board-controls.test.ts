@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { Card, CaptureInput } from "./card";
+import { cardToMemoryNode } from "./scene";
 import { getNodesBounds, getViewportForBounds } from "@xyflow/svelte";
 
 const { cards, themes, labels, local, capture, move } = vi.hoisted(() => {
@@ -222,6 +223,7 @@ it("keeps the chosen memory in view when a capture from List publishes later", a
   await board.addMemory({ id: incoming.id, body: incoming.body });
   board.locateMemory(chosen);
   local.data = [chosen, incoming];
+  board.nodes = local.data.map(cardToMemoryNode);
   measure(board);
   board.revealCapture();
   expectVisible(board, chosen);
