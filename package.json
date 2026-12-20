@@ -19,7 +19,7 @@
     "db:backup": "node scripts/backup.ts",
     "db:import": "node scripts/import-postgres.ts",
     "test:ui": "playwright test",
-    "test:oracles": "pnpm exec vp test run .property.test.ts",
+    "test:oracles": "pnpm exec vp test run .property.test.ts --silent=false",
     "svelte-check": "svelte-check --tsconfig ./tsconfig.json --tsgo-experimental-api",
     "prepare": "svelte-kit sync"
   },
