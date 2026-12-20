@@ -7,7 +7,7 @@ vi.mock("#lib/themes.remote.js", () => ({
   reviewThemes: { pending: 0 },
 }));
 
-it("explains how to repair a proposal when a cited memory is no longer available", async () => {
+async function renderProposal(cardsReady: boolean) {
   const id = crypto.randomUUID();
   const source = crypto.randomUUID();
   const theme = {
@@ -25,10 +25,11 @@ it("explains how to repair a proposal when a cited memory is no longer available
       proposedAt: 1,
     },
   };
-  const html = (
+  return (
     await render(ThemesDialog, {
       props: {
         cards: [],
+        cardsReady,
         themes: [theme],
         ready: true,
         loadError: false,
@@ -38,6 +39,17 @@ it("explains how to repair a proposal when a cited memory is no longer available
       },
     })
   ).body.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+it("waits for the card list before treating a proposal source as missing", async () => {
+  const html = await renderProposal(false);
+  expect(html).toContain("Waiting for the latest memories");
+  expect(html).not.toContain("no longer linked or available");
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Edit &(?:amp;)? save\s*<\/button>/);
+});
+
+it("explains how to repair a proposal when a cited memory is no longer available", async () => {
+  const html = await renderProposal(true);
   expect(html).toContain("<strong>words</strong>");
   expect(html).toMatch(/Edit the proposal to update its\s+citations/);
   expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Accept\s*<\/button>/);

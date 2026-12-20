@@ -425,6 +425,26 @@ test("retry a conflicting topic merge with the selected source and new descripti
   );
 });
 
+test("renaming a theme keeps both original memories on the board", async ({ page }) => {
+  await manage(page, "Living Themes");
+  const dialog = page.getByRole("dialog");
+  await button(page, "After dark").click();
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour nights");
+  await button(page, "Link memories").click();
+  await expect(dialog.getByRole("checkbox", { name: /Lantern ferry/ })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: /Night market/ })).toBeChecked();
+  await button(page, "Review theme").click();
+  await button(page, "Save theme").click();
+  await expect(dialog.getByRole("heading", { name: "Harbour nights" })).toBeVisible();
+  await button(page, "Show on board").click();
+  await button(page, "List").click();
+  const rows = page.getByRole("region", { name: "Memory list" }).getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: "Lantern ferry" })).toBeVisible();
+  await expect(rows.filter({ hasText: "Night market" })).toBeVisible();
+});
+
 test("compare a proposed update, keep the current theme and reopen it from the board", async ({
   page,
 }) => {
