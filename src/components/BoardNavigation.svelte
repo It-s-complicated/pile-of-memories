@@ -8,11 +8,11 @@
 
   const board = getBoardControls();
   const filters = board.filters;
-  let filterButton: HTMLButtonElement;
+  let filterButton = $state<HTMLButtonElement>();
 
   function clearFilters() {
     filters.reset();
-    filterButton.focus();
+    filterButton?.focus();
   }
 </script>
 

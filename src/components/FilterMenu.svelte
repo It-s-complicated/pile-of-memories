@@ -12,7 +12,7 @@
   let open = $state(false);
 </script>
 
-<button bind:this={trigger} type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories || (!board.activeCards.length && !filters.count)}>
+<button bind:this={trigger} type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories || (!board.activeCards.length && !board.activeThemes.length && !filters.count)}>
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
     <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
     <circle cx="9" cy="7" r="3" />
