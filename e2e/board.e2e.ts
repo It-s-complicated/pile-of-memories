@@ -190,6 +190,35 @@ test.describe("Phone", () => {
   });
 });
 
+for (const action of ["Cancel", "Save"]) {
+  test(`${action} and a quick Escape close only the editor`, async ({ page }) => {
+    await signIn(page, "/?previous");
+    await expect(button(page, "New memory")).toBeVisible();
+    await page.goto("/");
+    await button(page, "List").click();
+    await button(page, "New memory").click();
+    const text = "Low tide at the lighthouse";
+    await draft(page).fill(text);
+
+    // Request the same dismissal as Escape while the first Back is underway.
+    const dialog = page.getByRole("dialog", { name: "New memory" });
+    await dialog.evaluate((editor: HTMLDialogElement) => {
+      window.navigation.addEventListener("navigate", () => editor.requestClose(), { once: true });
+    });
+    await button(page, action).click();
+    await expect(dialog).toBeHidden();
+    await page.goForward();
+    await expect(draft(page)).toHaveValue("");
+    await page.goBack();
+    await expect(page).toHaveURL("/");
+    const list = page.getByRole("region", { name: "Memory list" });
+    await expect(list).toBeVisible();
+    await expect(list.getByRole("listitem").filter({ hasText: text })).toHaveCount(
+      action === "Save" ? 1 : 0,
+    );
+  });
+}
+
 test("keyboard Locate reveals and focuses the match, Clear and Escape return focus", async ({
   page,
 }) => {
