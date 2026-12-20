@@ -8,7 +8,7 @@ The worker and MCP use `src/lib/server/placement.ts` and `findClusterPosition` i
 
 The server cannot measure DOM nodes. It reserves 320px width and estimates height conservatively from the title, a capped Markdown area, labels and collapsed links. Expanding links or editing a published card can change its size; this never triggers a reflow. Manual reorganization uses Svelte Flow measurements where available, with a 320×220 fallback.
 
-The card appears through the normal live snapshot. `src/lib/board-controls.svelte.ts` correlates the latest successful capture only in the originating tab. After Svelte Flow measures the node, the tab pans once at its current zoom (instant with reduced motion). A dialog, active drag, viewport gesture or layout preview defers the pan. Other tabs and reloads just receive the card.
+The card appears through the normal live snapshot. `src/lib/board-controls.svelte.ts` correlates the latest successful capture only in the originating tab. After Svelte Flow measures the node, the tab pans once at its current zoom (instant with reduced motion). List view, a dialog, an active drag, a viewport gesture or a layout preview defers the pan. Explicitly locating another memory or fitting filter results cancels a pending capture pan. Other tabs and reloads just receive the card.
 
 ## Manual reorganization
 

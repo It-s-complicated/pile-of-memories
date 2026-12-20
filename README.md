@@ -339,7 +339,8 @@ storage is available. After a merge, a former name such as “Vue” is still se
 it appears in the text or remaining labels. The board keeps no aliases for removed labels.
 
 Use **New memory** (+) in either view. Save returns to the view you were using. Captures do not
-inherit active filters or theme memberships.
+inherit active filters or theme memberships. Returning from List reveals the latest capture
+unless you explicitly located another memory or framed a set of results.
 
 ## Authentication
 
