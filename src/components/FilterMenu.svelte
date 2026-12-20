@@ -6,6 +6,7 @@
   const board = getBoardControls();
   const filters = board.filters;
   const id = $props.id();
+  let showResults: HTMLButtonElement;
 </script>
 
 <button type="button" class="tool-button" popovertarget={id} disabled={!board.canOpenMemories || (!board.activeCards.length && !filters.count)}>
@@ -49,7 +50,10 @@
         <legend>Selected themes</legend>
         {#each filters.themes as theme (theme.id)}
           <label>
-            <input type="checkbox" checked onchange={() => filters.toggleTheme(theme.id)} />
+            <input type="checkbox" checked onchange={() => {
+              filters.toggleTheme(theme.id);
+              showResults.focus();
+            }} />
             {theme.title}
           </label>
         {/each}
@@ -57,8 +61,11 @@
     {/if}
   </div>
   <footer>
-    <button type="button" class="tool-button" disabled={!filters.count} onclick={() => filters.reset()}>Clear all</button>
-    <button type="submit" class="card-button">Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}</button>
+    <button type="button" class="tool-button" disabled={!filters.count} onclick={() => {
+      filters.reset();
+      showResults.focus();
+    }}>Clear all</button>
+    <button bind:this={showResults} type="submit" class="card-button">Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}</button>
   </footer>
 </form>
 
@@ -97,7 +104,7 @@
     box-sizing: border-box;
     border: 1px solid var(--hairline);
     border-radius: 3px;
-    font-size: 0.875rem;
+    font-size: 0.86rem;
     overflow-wrap: anywhere;
     cursor: pointer;
   }

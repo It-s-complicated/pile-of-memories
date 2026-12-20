@@ -9,9 +9,17 @@
   const filters = board.filters;
   const directions = [-1, 1] as const;
   let current = $state<string>();
+  let search: HTMLInputElement;
   let index = $derived(filters.results.findIndex((card) => card.id === current));
   let selection = $derived(filters.labels.join(" · "));
 
+  function choose(event: MouseEvent, themeId?: string) {
+    current = undefined;
+    if (themeId) filters.toggleTheme(themeId);
+    else filters.reset();
+    // Keyboard users can step with Enter. Taps should not summon a phone keyboard.
+    if (!event.detail) search.focus();
+  }
 
   function step(direction: 1 | -1) {
     const matches = filters.results;
@@ -43,7 +51,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <circle cx="10" cy="10" r="6.5" /><path d="m15 15 6 6" />
         </svg>
-        <input type="search" aria-label="Search memories" placeholder="Search"
+        <input id="memory-search" bind:this={search} type="search" aria-label="Search memories" placeholder="Search"
           bind:value={filters.search} enterkeyhint="search"
           oninput={() => (current = undefined)}
           onkeydown={(event) => {
@@ -60,7 +68,7 @@
 
     {#if filters.count}
       <div class="results">
-        <div class="result-name" role="status">
+        <div class="result-name" role="status" aria-live={filters.search && index < 0 ? "off" : "polite"}>
           <span>
             {#if !board.listOpen && index >= 0}{index + 1} of {filters.results.length}
             {:else}{filters.results.length} {filters.results.length === 1 ? "match" : "matches"}{/if}
@@ -86,16 +94,13 @@
           <button type="button" class="tool-button compact" aria-label="Fit matching memories" title="Fit matching memories"
             onclick={() => { current = undefined; board.fitResults(); }}>Fit</button>
         {/if}
-        <button type="button" class="tool-button compact" aria-label="Clear filters" onclick={() => {
-          current = undefined;
-          filters.reset();
-        }}>Clear</button>
+        <button type="button" class="tool-button compact" aria-label="Clear filters" onclick={(event) => choose(event)}>Clear</button>
       </div>
     {:else if board.activeThemes.length}
       <div class="shortcuts" role="group" aria-label="Quick theme filters">
         {#each board.activeThemes.slice(0, 3) as theme (theme.id)}
           <button type="button" class="tool-button" title={theme.title}
-            aria-label={`Filter by ${theme.title}`} onclick={() => filters.toggleTheme(theme.id)}>
+            aria-label={`Filter by ${theme.title}`} onclick={(event) => choose(event, theme.id)}>
             <svg width="14" height="16" viewBox="0 0 16 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <path d="M3 3h10v14l-5-3-5 3Z" />
             </svg>
@@ -187,7 +192,7 @@
 
   .shortcuts button {
     justify-content: flex-start;
-    font-size: 0.84rem;
+    font-size: 0.86rem;
     padding-inline: 0.45rem;
   }
 
@@ -213,7 +218,7 @@
 
   .result-name > :first-child {
     color: var(--muted);
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
   }
 
@@ -299,7 +304,7 @@
     .query > :global(button),
     .compact {
       padding-inline: 0.3rem;
-      font-size: 0.82rem;
+      font-size: 0.8rem;
     }
 
     .results, .query {
@@ -311,7 +316,7 @@
     }
 
     .name h1 {
-      font-size: 0.88rem;
+      font-size: 0.9rem;
     }
   }
 

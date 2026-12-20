@@ -81,7 +81,10 @@
     <div class="empty-list">
       {#if board.activeCards.length}
         <p>No memories match your search or filters.</p>
-        <button type="button" class="secondary-button" onclick={() => filters.reset()}>Show all memories</button>
+        <button type="button" class="secondary-button" onclick={(event) => {
+          filters.reset();
+          if (!event.detail) document.getElementById("memory-search")?.focus();
+        }}>Show all memories</button>
       {:else}
         <p>No memories yet. Use the + button to add one.</p>
       {/if}
@@ -114,7 +117,7 @@
   h2 {
     margin: 0;
     font-weight: 600;
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     letter-spacing: -0.02em;
   }
 
@@ -302,7 +305,7 @@
     }
 
     h2 {
-      font-size: 1.1rem;
+      font-size: 1.05rem;
     }
   }
 
