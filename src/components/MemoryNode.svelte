@@ -133,6 +133,8 @@
 </script>
 
 <article
+  id={`board-memory-${id}`}
+  tabindex="-1"
   class={["memory-card", { browsing: browse, dimmed }]}
   aria-label={`${cardKindLabels[data.kind]}: ${data.title || "Untitled memory"}`}
 >
@@ -348,6 +350,7 @@
     touch-action: none;
   }
 
+  .memory-card:focus-visible,
   .read-card:focus-visible {
     outline: 2px solid var(--theme-ink);
     outline-offset: 3px;
