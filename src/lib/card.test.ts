@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { MAX_LABELS } from "./labels";
 import {
   cardChangesSchema,
   cardIdSchema,
@@ -210,6 +211,13 @@ describe("memory list", () => {
       "Beta",
     ]);
     expect(memoryListSettingsSchema.safeParse({ sort: "random", tags: [] }).success).toBe(false);
+  });
+
+  it("accepts a selection across many cards without relaxing the limit on one card", () => {
+    const tags = Array.from({ length: MAX_LABELS + 1 }, (_, i) => `Topic ${i}`);
+    const settings = memoryListSettingsSchema.parse({ sort: "title-asc", tags });
+    expect(settings.tags).toEqual(tags);
+    expect(cardInputSchema.safeParse({ ...validCard, tags }).success).toBe(false);
   });
 
   it("searches titles, Markdown, tags and topics as literal text alongside filters and sorting", () => {

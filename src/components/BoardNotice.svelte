@@ -21,13 +21,13 @@
     position: absolute;
     z-index: 7;
     top: var(--edge);
-    left: 50%;
+    right: 5.5rem;
     display: flex;
     align-items: center;
     gap: 0.5rem;
     box-sizing: border-box;
     width: max-content;
-    max-width: min(32rem, calc(100% - 2rem));
+    max-width: min(32rem, calc(100% - 30rem));
     margin: 0;
     border: 1px solid var(--hairline);
     border-radius: 3px;
@@ -38,7 +38,7 @@
     color: var(--text);
     background: var(--paper);
     box-shadow: var(--shadow-slip);
-    transform: translateX(-50%);
+    flex-wrap: wrap;
   }
 
   .status-pill[role="alert"] {
@@ -46,11 +46,16 @@
     color: var(--danger);
   }
 
-  @media (max-width: 1150px) {
+  @media (max-width: 735px) {
     .status-pill {
-      top: 50%;
-      bottom: auto;
-      transform: translate(-50%, -50%);
+      inset: auto auto max(2rem, env(safe-area-inset-bottom)) var(--edge);
+      max-width: calc(100% - 7rem);
+    }
+  }
+
+  @media (max-height: 540px) and (min-width: 520px) and (max-width: 735px) {
+    .status-pill {
+      max-width: 9rem;
     }
   }
 

@@ -127,7 +127,7 @@
     -webkit-box-orient: vertical;
     max-height: 4.5em;
     margin: 0.5rem 0.6rem 0.8rem;
-    font-size: 0.94rem;
+    font-size: 0.9rem;
     line-height: 1.5;
     color: var(--muted);
     overflow: hidden;
@@ -156,7 +156,7 @@
     }
 
     h2 {
-      font-size: 1.06rem;
+      font-size: 1.05rem;
     }
 
     .excerpt {
@@ -165,7 +165,7 @@
 
     footer button, .disclosure {
       padding-inline: 0.5rem;
-      font-size: 0.85rem;
+      font-size: 0.86rem;
     }
   }
 
