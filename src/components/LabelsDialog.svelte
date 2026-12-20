@@ -125,7 +125,14 @@
     if (form.pending > 1 || !ready || loadError || removed) return;
     failure = "";
     try {
-      if (!(await form.submit().updates())) return;
+      if (!(await form.submit().updates())) {
+        failure =
+          form.fields
+            .allIssues()
+            ?.map((issue) => issue.message)
+            .join(" ") || "Check the label and try again.";
+        return;
+      }
       filter = form.result?.kind ?? kind;
       finish(form.result ? `Saved “${form.result.name}”.` : "Label saved.");
     } catch (caught) {
@@ -207,7 +214,7 @@
 {/snippet}
 
 {#snippet editor()}
-  <form class="stack" id={formId} {...labelForm.enhance(save)}>
+  <form class="stack" id={formId} {...labelForm.enhance(save)} oninput={() => (failure = "")}>
     {#if editingId}<input {...labelForm.fields.id.as("hidden", editingId)} />{/if}
     <label class="memory-field">
       <span>Name</span>
@@ -351,15 +358,7 @@
   done={page === "catalog"}
   oncancel={back}
   {message}
-  failure={removed
-    ? "This label was removed. Copy any edits into a new label."
-    : failure ||
-      (page === "edit"
-        ? labelForm.fields
-            .allIssues()
-            ?.map((issue) => issue.message)
-            .join(" ")
-        : "")}
+  failure={removed ? "This label was removed. Copy any edits into a new label." : failure}
 >
   {#if loadError || (ready && !connected)}
     <div class="connection">

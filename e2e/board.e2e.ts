@@ -441,6 +441,7 @@ test.describe("Phone management", () => {
     await expect(dialog.getByRole("alert")).toContainText("already exists");
     await expect(description).toHaveValue("Hand-drawn maps and plans.");
     await name.fill("Drawings");
+    await expect(dialog.getByRole("alert")).toBeHidden();
     await button(page, "Save changes").tap();
     await expect(dialog.getByRole("button", { name: /^Drawings$/i })).toBeVisible();
     const snapshot = await (await page.request.get("/export")).json();

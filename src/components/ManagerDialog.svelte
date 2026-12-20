@@ -81,6 +81,7 @@
 <style>
   .manager {
     --pad: 1.25rem;
+    -webkit-tap-highlight-color: color-mix(in oklch, var(--theme-ink) 15%, transparent);
     width: min(42rem, calc(100vw - 2rem));
     overflow: hidden;
     overflow-wrap: anywhere;
