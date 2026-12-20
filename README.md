@@ -329,6 +329,10 @@ choices. A memory must match every group in use. The list shows just the results
 minimap fade other cards in place. **Fit** frames the matches and **Clear** removes all filters.
 **Show on board** in a theme replaces the current selection with that theme and frames its cards.
 
+The collapsible **Theme preview** on the board marks linked memories with a bookmark.
+Use the arrows to browse active themes without changing any filters. **Read theme** opens
+the full text and citations. **Filter** adds or removes just the displayed theme.
+
 Search matches literal text in titles, Markdown, tags and topics regardless of case. Switching views
 keeps the query. Reloading clears it. Sort order and filter choices stay in this browser when
 storage is available. After a merge, a former name such as “Vue” is still searchable wherever

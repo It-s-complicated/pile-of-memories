@@ -151,6 +151,12 @@
         {/if}
       </svg>
       {cardKindLabels[data.kind]}
+      {#if board.canEditBoard && board.featuredTheme?.cardIds.includes(id)}
+        <svg class="bookmark" width="20" height="28" viewBox="0 0 20 28" fill="currentColor"
+          role="img" aria-label={`In ${board.featuredTheme.title}`}>
+          <path d="M0 0h20v28L10 21 0 28Z" />
+        </svg>
+      {/if}
     </div>
     <p class="card-meta">
       <time datetime={data.createdAt}>Created {createdDate}</time>
@@ -384,6 +390,20 @@
 
   .card-meta time {
     letter-spacing: 0.04em;
+  }
+
+  .bookmark {
+    position: absolute;
+    right: 1.1rem;
+    top: 0;
+    color: var(--theme-ink);
+    pointer-events: none;
+  }
+
+  @media (max-height: 520px) and (max-width: 519px) {
+    .bookmark {
+      display: none;
+    }
   }
 
   .card-kind {

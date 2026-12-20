@@ -94,6 +94,9 @@ export type BoardControls = {
   openLabels(): void;
   openThemes(id?: string): void;
   readonly activeThemes: Theme[];
+  readonly featuredTheme: Theme | undefined;
+  readonly featuredIndex: number;
+  changeFeaturedTheme(direction: -1 | 1): void;
   readonly themesReady: boolean;
   toggleBrowseMode(): void;
   previewLayout(): Promise<void>;
@@ -118,6 +121,7 @@ export class BoardState implements BoardControls {
   highlight = (theme: Theme) => {
     this.themesOpen = false;
     this.listOpen = false;
+    this.themeId = theme.id;
     this.filters.reset(theme);
     this.fitResults();
   };
@@ -170,6 +174,17 @@ export class BoardState implements BoardControls {
   labelsReady = $derived(this.labelsQuery.ready);
   activeCards = $derived(this.#cards.filter((card) => !card.archived));
   readonly filters = new MemoryFilters(this);
+  featuredTheme = $derived(
+    this.activeThemes.find((theme) => theme.id === this.themeId) ??
+      this.filters.themes[0] ??
+      this.activeThemes[0],
+  );
+  featuredIndex = $derived(this.activeThemes.indexOf(this.featuredTheme));
+  changeFeaturedTheme = (direction: -1 | 1) => {
+    const themes = this.activeThemes;
+    if (!themes.length) return;
+    this.themeId = themes.at((this.featuredIndex + direction) % themes.length)?.id;
+  };
   archivedCards = $derived(this.#cards.filter((card) => card.archived));
   // A publication can occupy a proposed slot. Invalidate Apply instead of
   // silently rearranging new cards or hiding one under an old preview.

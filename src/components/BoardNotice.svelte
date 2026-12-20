@@ -20,7 +20,7 @@
   .status-pill {
     position: absolute;
     z-index: 7;
-    bottom: 5.5rem;
+    top: var(--edge);
     left: 50%;
     display: flex;
     align-items: center;
@@ -46,13 +46,7 @@
     color: var(--danger);
   }
 
-  @media (max-width: 900px) {
-    .status-pill {
-      bottom: 8.5rem;
-    }
-  }
-
-  @media (max-height: 480px) {
+  @media (max-width: 1150px) {
     .status-pill {
       top: 50%;
       bottom: auto;

@@ -16,6 +16,7 @@
   import MemoryNodeComponent from "./components/MemoryNode.svelte";
   import MiniMapMemoryNode from "./components/MiniMapMemoryNode.svelte";
   import CaptureDialog from "./components/CaptureDialog.svelte";
+  import ThemeReader from "./components/ThemeReader.svelte";
   import ThemesDialog from "./components/ThemesDialog.svelte";
   import LabelsDialog from "./components/LabelsDialog.svelte";
   import BoardNavigation from "./components/BoardNavigation.svelte";
@@ -50,6 +51,9 @@
   {#if !board.previewingLayout}
     <BoardNavigation />
     <CaptureButton onclick={board.openCapture} />
+    {#if board.boardReady && !board.listOpen}
+      <ThemeReader />
+    {/if}
   {:else}
     <LayoutReview />
   {/if}

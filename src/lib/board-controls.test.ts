@@ -499,3 +499,26 @@ it("can clear an empty theme selection even if storage is blocked", () => {
   board.filters.reset();
   expect(board.filters.results).toEqual(local.data);
 });
+
+it("previews only active themes and keeps paging independent of the current filter", () => {
+  const a = memory("river");
+  const b = memory("hill");
+  local.data = [a, b];
+  const river = activeTheme("River", [a.id]);
+  const hill = activeTheme("Hill", [b.id]);
+  themes.current = [
+    { ...activeTheme("Draft", [a.id]), status: "proposed" },
+    river,
+    { ...activeTheme("Old reading", [b.id]), status: "hidden" },
+    hill,
+  ];
+  const { board, initial } = withViewport();
+  board.filters.toggleTheme(river.id);
+  expect(board.featuredTheme?.title).toBe("River");
+  board.changeFeaturedTheme(-1);
+  expect(board.featuredTheme?.title).toBe("Hill");
+  expect(board.filters.results).toEqual([a]);
+  board.changeFeaturedTheme(1);
+  expect(board.featuredTheme?.title).toBe("River");
+  expect(board.viewport).toEqual(initial);
+});
