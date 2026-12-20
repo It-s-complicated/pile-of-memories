@@ -221,30 +221,21 @@
 
   .canvas.list {
     display: grid;
-    grid-template-columns: 23rem minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    box-sizing: border-box;
+    grid-template-rows: auto minmax(0, 1fr);
     gap: 1rem;
     padding: var(--edge);
+    box-sizing: border-box;
   }
 
   .list-surface {
     min-height: 0;
   }
 
-  @media (max-width: 1020px) {
+  @media (max-width: 700px), (max-height: 520px) {
     .canvas.list {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 0;
       background: var(--paper);
-      padding: var(--edge) 0 0;
-    }
-  }
-
-  @media (max-width: 700px) {
-    .canvas.list {
-      padding-top: 0;
+      padding: 0.5rem;
+      gap: 0.25rem;
     }
 
     .canvas.list::after {

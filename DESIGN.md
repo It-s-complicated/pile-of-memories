@@ -232,6 +232,9 @@ the viewport — the drawer's inner edge. It carries no interaction.
 - The floating navigation groups **Board**, **List**, **Filters** and **Themes**.
   Board tools holds archive, label and theme management, layout, export and sign-out.
   Arrange mode stays visible when dragging is enabled.
+- The search field sits beside Filters and Themes. Direct shortcuts to the first three
+  active themes yield to a match count, a linked title and result navigation while
+  filtering. A narrow screen lets the shortcuts scroll horizontally.
 - The minimap shows each card’s primary tag colors as hard split segments.
   Unmatched cards fade together with their minimap entries. Background cluster names
   disappear while filtering so they do not obscure the results.

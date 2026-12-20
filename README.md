@@ -329,6 +329,11 @@ choices. A memory must match every group in use. The list shows just the results
 minimap fade other cards in place. **Fit** frames the matches and **Clear** removes all filters.
 **Show on board** in a theme replaces the current selection with that theme and frames its cards.
 
+The search field stays in place in both views. The first three active themes have shortcuts
+below it. On a narrow screen, swipe through them or open **Themes** for the full selection.
+On the board use **Next match** or **Previous match**, or press Enter or Shift+Enter while
+searching, to center a result at your current zoom. Open the linked title to read it.
+
 Search matches literal text in titles, Markdown, tags and topics regardless of case. Switching views
 keeps the query. Reloading clears it. Sort order and filter choices stay in this browser when
 storage is available. After a merge, a former name such as “Vue” is still searchable wherever

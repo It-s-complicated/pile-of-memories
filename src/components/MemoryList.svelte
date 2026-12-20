@@ -17,9 +17,6 @@
   <header>
     <h2>Memory list</h2>
     <label class="memory-field">
-      <input type="search" aria-label="Search memories" placeholder="Search title, text, tag or topic" bind:value={filters.search} />
-    </label>
-    <label class="memory-field">
       <select aria-label="Sort memories" value={filters.settings.sort} onchange={(e) => filters.update({sort: e.currentTarget.value as MemoryListSettings["sort"]})}>
         <option value="updated-desc">Recently updated</option>
         <option value="updated-asc">Least recently updated</option>
@@ -101,7 +98,7 @@
 
   header {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 1rem;
   }
@@ -265,15 +262,9 @@
   @container (max-width: 40rem) {
     header {
       grid-template-columns: max-content minmax(0, 1fr);
-      gap: 0.6rem;
     }
 
-    header label:first-of-type {
-      grid-column: 1 / -1;
-      grid-row: 2;
-    }
-
-    header label:last-of-type {
+    header label {
       justify-self: end;
       max-width: 100%;
     }
@@ -307,18 +298,4 @@
     }
   }
 
-  @media (max-height: 520px) {
-    h2 {
-      display: none;
-    }
-
-    header {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 38%);
-    }
-
-    header label:first-of-type {
-      grid-column: auto;
-      grid-row: auto;
-    }
-  }
 </style>

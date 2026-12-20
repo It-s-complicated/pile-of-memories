@@ -22,12 +22,6 @@
     event.currentTarget.hidePopover();
   }}>
   <div class="choices">
-    {#if !board.listOpen}
-      <label class="memory-field">
-        <span>Search memories</span>
-        <input type="search" placeholder="Title, text, tag or topic" bind:value={filters.search} enterkeyhint="search" />
-      </label>
-    {/if}
     <fieldset>
       <legend>Card type</legend>
       {#each cardKindSchema.options as kind (kind)}
