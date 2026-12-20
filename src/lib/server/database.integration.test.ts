@@ -371,10 +371,11 @@ describe("SQLite card integration", () => {
       vocabulary,
       output: { title: "New", kind: "note" as const, tags: ["Old area"], topics: ["Gone"] },
     };
+    const fallback = { x: 0, y: 0 };
     const captures = Array.from({ length: 4 }, () => ({
       id: crypto.randomUUID(),
       body: "Text",
-      position: { x: 0, y: 0 },
+      position: fallback,
     }));
     await Promise.all(captures.map(saveCapture));
     const leases = await Promise.all(captures.map(() => claimCapture()));
@@ -391,7 +392,10 @@ describe("SQLite card integration", () => {
     expect(cards.find(({ id }) => id === anchor.id)?.position).toEqual(anchor.position);
     expect(new Set(cards.map(({ position }) => JSON.stringify(position))).size).toBe(5);
     for (const card of cards) {
-      expect(card.position.x).toBeGreaterThan(3000);
+      // Ties can make a newly published card the anchor for the next one.
+      const distanceTo = ({ x, y }: Card["position"]) =>
+        Math.hypot(card.position.x - x, card.position.y - y);
+      expect(distanceTo(anchor.position)).toBeLessThan(distanceTo(fallback));
       expect(card.tags).toEqual([]);
       expect(card.topics).toEqual(["Current"]);
     }
