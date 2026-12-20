@@ -232,6 +232,12 @@
     min-height: 0;
   }
 
+  @media (min-width: 1021px) and (min-height: 700px) {
+    .canvas.list {
+      grid-template-columns: 19rem minmax(0, 1fr);
+    }
+  }
+
   @media (max-width: 1020px) {
     .canvas.list {
       grid-template-columns: minmax(0, 1fr);

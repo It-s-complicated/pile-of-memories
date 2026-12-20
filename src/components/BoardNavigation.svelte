@@ -79,12 +79,12 @@
   }
 
   .identity {
-    padding-left: 0.8rem;
+    padding: 0.65rem 0.4rem 0.65rem 1rem;
   }
 
   h1 {
     margin: 0;
-    font-size: 1rem;
+    font-size: 1.12rem;
     font-weight: 650;
     letter-spacing: -0.02em;
   }
@@ -111,6 +111,21 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+
+  @media (min-width: 1021px) and (min-height: 700px) {
+    .navigation {
+      width: 19rem;
+    }
+
+    .actions {
+      flex-wrap: wrap;
+    }
+
+    .actions :global(.view-switch) {
+      flex: 1;
+      margin-right: 0.25rem;
+    }
   }
 
   @media (max-width: 460px) {

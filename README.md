@@ -329,6 +329,10 @@ choices. A memory must match every group in use. The list shows just the results
 minimap fade other cards in place. **Fit** frames the matches and **Clear** removes all filters.
 **Show on board** in a theme replaces the current selection with that theme and frames its cards.
 
+Numbers beside card types and list titles refer to the current **Themes** index. A card
+can belong to several themes. Check a theme to filter or use its book icon to read it.
+The index can be collapsed on large screens.
+
 Search matches literal text in titles, Markdown, tags and topics regardless of case. Switching views
 keeps the query. Reloading clears it. Sort order and filter choices stay in this browser when
 storage is available. After a merge, a former name such as “Vue” is still searchable wherever

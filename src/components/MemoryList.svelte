@@ -7,6 +7,7 @@
   import { cardKindLabels, type MemoryListSettings } from "#lib/card.js";
   import { parseMarkdown } from "#lib/markdown.js";
   import { getPrimaryTagAccent, getTopicTagColor } from "#lib/scene.js";
+  import ThemeReferences from "./ThemeReferences.svelte";
   import MemoryMarkdown from "./MemoryMarkdown.svelte";
 
   const board = getBoardControls();
@@ -39,7 +40,7 @@
               <summary>
                 <span class="summary-layout">
                   <span class="memory-summary">
-                    <strong>{card.title}</strong>
+                    <strong>{card.title} <ThemeReferences cardId={card.id} /></strong>
                     <span>
                       <span class="memory-kind">{cardKindLabels[card.kind]}</span>
                       Updated <time datetime={card.updatedAt}>{dateFormatter.format(new Date(card.updatedAt))}</time>

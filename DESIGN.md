@@ -232,6 +232,10 @@ the viewport — the drawer's inner edge. It carries no interaction.
 - The floating navigation groups **Board**, **List**, **Filters** and **Themes**.
   Board tools holds archive, label and theme management, layout, export and sign-out.
   Arrange mode stays visible when dragging is enabled.
+- On large screens the collapsible theme index stays open below the view controls.
+  Each active theme has a number, a filter, a member count and a reading action.
+  The numbers on slips and list titles follow the current index order. On phones
+  **Themes** opens the same index in a bottom sheet.
 - The minimap shows each card’s primary tag colors as hard split segments.
   Unmatched cards fade together with their minimap entries. Background cluster names
   disappear while filtering so they do not obscure the results.
