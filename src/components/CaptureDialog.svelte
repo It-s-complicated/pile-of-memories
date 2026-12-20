@@ -43,6 +43,24 @@
     queueMicrotask(() => textarea.focus());
   }
 
+  // Some phone keyboards resize only the visual viewport, leaving a fixed
+  // dialog's footer beneath the keyboard even with dynamic viewport units.
+  function fitKeyboard(dialog: HTMLDialogElement) {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const resize = () => {
+      dialog.style.setProperty("--visible-height", viewport.height + "px");
+      dialog.style.setProperty("--visible-top", viewport.offsetTop + "px");
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+    };
+  }
+
   function cancelCapture(): void {
     if (!saving) onclose();
   }
@@ -77,18 +95,18 @@
 </script>
 
 <dialog
-  class="memory-dialog"
+  class="memory-dialog capture"
   aria-labelledby="new-memory-title"
   oncancel={(event) => {
     event.preventDefault();
     cancelCapture();
   }}
   {@attach showModal}
+  {@attach fitKeyboard}
 >
   <form method="dialog" onsubmit={save}>
     <header>
-      <p>Capture</p>
-      <h2 id="new-memory-title">{draft ? "Keep this idea" : "New Memory"}</h2>
+      <h2 id="new-memory-title">{draft ? "Keep this idea" : "New memory"}</h2>
     </header>
     {#if draft}
       <label class="memory-field">
@@ -109,6 +127,7 @@
       <textarea
         bind:value={body}
         rows="12"
+        autocapitalize="sentences"
         maxlength="8000"
         required
         disabled={saving}
@@ -127,8 +146,57 @@
 </dialog>
 
 <style>
+  .capture form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .capture h2 {
+    margin: 0;
+  }
+
   [role="alert"] {
     margin: 0;
     color: var(--danger);
+  }
+
+  @media (max-width: 700px), (pointer: coarse), (max-height: 520px) {
+    .capture {
+      --space: var(--visible-height, 100dvh);
+      width: min(100%, 34rem);
+      max-width: 100%;
+      max-height: calc(var(--space) - 0.75rem);
+      inset: auto 0 max(0px, 100dvh - var(--space) - var(--visible-top, 0px));
+      margin: 0 auto;
+      border-radius: 4px 4px 0 0;
+      overscroll-behavior: contain;
+    }
+
+    .capture form {
+      gap: 0.75rem;
+      padding: 1rem 1rem 0;
+    }
+
+    .capture h2 {
+      font-size: 1.25rem;
+    }
+
+    .capture textarea {
+      height: clamp(5rem, calc(var(--space) - 13rem), 15rem);
+      resize: none;
+    }
+
+    .capture footer {
+      margin-top: 0;
+      padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+
+    .capture footer button {
+      min-height: 3rem;
+      flex: 1;
+    }
+
+    .capture .card-button {
+      flex-grow: 2;
+    }
   }
 </style>

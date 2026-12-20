@@ -7,10 +7,6 @@ one theme ink (--theme-ink) derives every chrome color via color-mix; tag
 colors are a normalized OKLCH family carried on labels, never card fills.
 STORY: the owner reopens the drawer at the exact spot they left, captures in
 seconds via one inked button, and the memory lands in its cluster labeled.
-FIRST VIEWPORT: edge-to-edge canvas; specimen slips on the sheet; etched
-drawer label top-left; drawer index (minimap) bottom-left with split tag
-colors; round inked capture button bottom-right; occasional actions tucked
-into Board tools below the drawer label.
 FORM: grounded candidate #4 (specimen/herbarium cabinet), assigned by roll
 41a4062b and confirmed by the user; staging: canvas-owns-viewport with
 floating controls; the Miura-sheet challenger was weighed and declined.
@@ -31,6 +27,12 @@ floating controls; the Miura-sheet challenger was weighed and declined.
 
   --font-body: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
   --font-label: "Cutive Mono", ui-monospace, monospace;
+  --control-size: 2.5rem;
+  --control-border: color-mix(in oklch, var(--theme-ink) 70%, var(--paper));
+  --edge: 1rem;
+
+  accent-color: var(--theme-ink);
+  caret-color: var(--theme-ink);
 
   --shadow-slip:
     0 1px 2px color-mix(in oklch, var(--theme-ink) 14%, transparent),
@@ -66,32 +68,145 @@ select {
   color: var(--muted);
 }
 
-.chip-button {
+::selection {
+  color: var(--paper);
+  background: var(--theme-ink);
+}
+
+:where(button, a, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--theme-ink);
+  outline-offset: 2px;
+}
+
+:where(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Native controls share their footprint, interaction states and typography. */
+.card-button,
+.secondary-button,
+.danger-button,
+.chip-button,
+.tool-button {
+  box-sizing: border-box;
+  min-height: var(--control-size);
+  min-width: var(--control-size);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-sizing: border-box;
-  border: 1px solid var(--hairline);
+  gap: 0.45rem;
+  border: 1px solid transparent;
   border-radius: 3px;
-  padding: 0.45rem 0.7rem;
-  font-family: var(--font-label);
-  font-size: 0.68rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  padding: 0.5rem 0.85rem;
+  color: var(--ink-strong);
+  background: transparent;
+  font-size: 0.9rem;
+  font-weight: 550;
+  line-height: 1.25;
+  text-align: center;
   text-decoration: none;
-  color: var(--text);
-  background: var(--paper);
-  box-shadow: var(--shadow-slip);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
-.chip-button:hover:not(:disabled) {
+.card-button {
+  color: var(--paper);
+  background: var(--theme-ink);
+}
+
+.card-button:is(:hover, :active):not(:disabled) {
+  background: var(--ink-strong);
+}
+
+.secondary-button {
+  border-color: var(--control-border);
+}
+
+.chip-button {
+  border-color: var(--hairline);
+  background: var(--paper);
+  box-shadow: var(--shadow-slip);
+}
+
+.tool-button {
+  padding: 0.45rem 0.65rem;
+}
+
+:is(.secondary-button, .chip-button, .tool-button):is(:hover, :active):not(:disabled) {
   background: var(--ink-tint);
 }
 
-.chip-button:disabled {
+.tool-button[aria-pressed="true"],
+.tool-button[aria-expanded="true"] {
+  border-color: var(--control-border);
+  background: var(--ink-tint);
+  color: var(--ink-strong);
+  font-weight: 650;
+}
+
+.danger-button {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.danger-button:is(:hover, :active):not(:disabled) {
+  background: color-mix(in oklch, var(--danger) 8%, var(--paper));
+}
+
+:is(.card-button, .secondary-button, .danger-button, .chip-button, .tool-button):disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.control-panel {
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--paper);
+  box-shadow: var(--shadow-slip);
+}
+
+.choices-panel {
+  position: fixed;
+  inset: auto;
+  top: 8rem;
+  left: var(--edge);
+  width: min(25rem, calc(100vw - 2 * var(--edge)));
+  max-height: calc(100dvh - 9rem);
+  margin: 0;
+  padding: 0;
+  box-shadow: var(--shadow-dialog);
+}
+
+.choices-panel:popover-open {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.choices-panel footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-top: 1px solid var(--hairline);
+  padding: 0.75rem;
+}
+
+@media (max-width: 700px), (max-height: 520px) {
+  .choices-panel {
+    inset: auto 0 0;
+    width: 100%;
+    max-height: min(82dvh, 36rem);
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 4px 4px 0 0;
+  }
+
+  .choices-panel::backdrop {
+    background: color-mix(in oklch, var(--text) 20%, transparent);
+  }
 }
 
 /* --- Svelte Flow overrides -------------------------------------------- */
@@ -107,13 +222,20 @@ select {
   box-shadow: var(--shadow-slip);
 }
 
-.svelte-flow__controls-button {
+.svelte-flow .svelte-flow__controls-button {
+  box-sizing: border-box;
+  width: var(--control-size);
+  height: var(--control-size);
   border-bottom-color: var(--hairline);
   color: var(--theme-ink);
   background: var(--paper);
 }
 
-.svelte-flow__controls-button:hover {
+.svelte-flow .svelte-flow__controls-button:focus-visible {
+  outline-offset: -3px;
+}
+
+.svelte-flow .svelte-flow__controls-button:hover {
   background: var(--ink-tint);
 }
 
@@ -142,7 +264,7 @@ select {
 .memory-dialog {
   box-sizing: border-box;
   width: min(34rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
   overflow: auto;
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -200,6 +322,7 @@ select {
 
 .memory-field {
   display: grid;
+  min-width: 0;
   gap: 0.35rem;
 }
 
@@ -216,9 +339,12 @@ select {
 .memory-field textarea {
   box-sizing: border-box;
   width: 100%;
-  border: 1px solid var(--hairline);
+  min-width: 0;
+  min-height: var(--control-size);
+  font-size: 1rem;
+  border: 1px solid var(--control-border);
   border-radius: 3px;
-  padding: 0.65rem;
+  padding: 0.6rem;
   color: var(--text);
   background: #ffffff;
 }
@@ -226,7 +352,7 @@ select {
 .memory-field input:focus-visible,
 .memory-field select:focus-visible,
 .memory-field textarea:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--theme-ink) 55%, var(--paper));
+  outline: 2px solid var(--theme-ink);
   outline-offset: 1px;
 }
 
@@ -273,53 +399,7 @@ select {
   background: var(--paper);
 }
 
-.card-button,
-.secondary-button,
-.danger-button {
-  box-sizing: border-box;
-  border: 1px solid var(--theme-ink);
-  border-radius: 3px;
-  padding: 0.55rem 0.85rem;
-  cursor: pointer;
-  text-decoration: none;
-}
-
-.card-button {
-  color: var(--paper);
-  background: var(--theme-ink);
-}
-
-.card-button:hover:not(:disabled) {
-  background: var(--ink-strong);
-}
-
-.secondary-button {
-  color: var(--theme-ink);
-  background: transparent;
-}
-
-.secondary-button:hover:not(:disabled) {
-  background: var(--ink-tint);
-}
-
-.danger-button {
-  border-color: var(--danger);
-  color: var(--danger);
-  background: transparent;
-}
-
-.danger-button:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--danger) 8%, var(--paper));
-}
-
-.card-button:disabled,
-.secondary-button:disabled,
-.danger-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-@media (max-width: 520px) {
+@media (max-width: 520px), (max-height: 520px) {
   .svelte-flow__minimap {
     width: 8.5rem;
     height: 6.5rem;
@@ -330,17 +410,16 @@ select {
     height: 100%;
   }
 
-  .chip-button {
-    padding: 0.45rem 0.55rem;
-  }
-
   .memory-dialog form {
     padding: 1rem 1rem 0;
   }
 }
 
-@media (pointer: coarse) {
-  .chip-button,
+@media (pointer: coarse), (max-width: 700px) {
+  :root {
+    --control-size: 2.75rem;
+  }
+
   .memory-dialog button {
     min-height: 44px;
   }

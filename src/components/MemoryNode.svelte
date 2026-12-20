@@ -24,6 +24,7 @@
   let { id, data }: NodeProps<MemoryNode> = $props();
   const cardPersistence = getCardPersistence();
   const board = getBoardControls();
+  let dimmed = $derived(board.canEditBoard && board.filters.matchIds?.has(id) === false);
   let browse = $derived(cardPersistence.browse());
   let readOpen = $state(false);
   let parsedBody = $derived(parseMarkdown(data.body));
@@ -132,7 +133,7 @@
 </script>
 
 <article
-  class={["memory-card", { browsing: browse }]}
+  class={["memory-card", { browsing: browse, dimmed }]}
   aria-label={`${cardKindLabels[data.kind]}: ${data.title || "Untitled memory"}`}
 >
   <header>
@@ -324,6 +325,11 @@
     background: var(--paper);
     box-shadow: var(--shadow-slip);
     cursor: grab;
+    overflow-wrap: anywhere;
+  }
+
+  .memory-card.dimmed:not(:focus-within) {
+    opacity: 0.18;
   }
 
   .browsing .markdown {

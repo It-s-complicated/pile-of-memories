@@ -23,6 +23,7 @@ import type { IdeaDraft } from "./exploration";
 import { getLiveThemes } from "./themes.remote";
 import type { Theme } from "./themes";
 import { getLiveLabels } from "./labels.remote";
+import { MemoryFilters } from "./memory-filters.svelte";
 import { cardToMemoryNode, type MemoryNode } from "./scene";
 
 export const MIN_ZOOM = 0.1;
@@ -83,12 +84,17 @@ export type BoardControls = {
   showCardDialog(dialog: HTMLDialogElement): () => void;
   openExploration(id: string): void;
   openList(): void;
+  closeList(): void;
+  readonly listOpen: boolean;
+  readonly activeCards: Card[];
+  readonly filters: MemoryFilters;
+  fitResults(): void;
+  locateMemory(card: Card): void;
   openArchive(): void;
   openLabels(): void;
   openThemes(id?: string): void;
   readonly activeThemes: Theme[];
-  readonly highlighted: Theme | undefined;
-  clearHighlight(): void;
+  readonly themesReady: boolean;
   toggleBrowseMode(): void;
   previewLayout(): Promise<void>;
   cancelLayout(): Promise<void>;
@@ -101,26 +107,27 @@ export class BoardState implements BoardControls {
   readonly cardsQuery = getLiveCards();
   readonly themesQuery = getLiveThemes();
   themes = $derived(this.themesQuery.current ?? []);
+  themesReady = $derived(this.themesQuery.ready);
   activeThemes = $derived(this.themes.filter((t) => t.status === "active"));
   themesOpen = $state(false);
   themeId = $state<string>();
-  highlightId = $state<string>();
-  highlighted = $derived(
-    this.highlightId
-      ? this.activeThemes.find((t) => t.id === this.highlightId && t.cardIds.length)
-      : undefined,
-  );
   openThemes = (id?: string) => {
     this.themeId = id;
     this.themesOpen = true;
   };
-  clearHighlight = () => {
-    this.highlightId = undefined;
-  };
   highlight = (theme: Theme) => {
     this.themesOpen = false;
-    this.highlightId = theme.id;
-    void this.viewportController?.fit({ nodes: theme.cardIds.map((id) => ({ id })), maxZoom: 1 });
+    this.listOpen = false;
+    this.filters.reset(theme);
+    this.fitResults();
+  };
+  fitResults = () => {
+    if (this.listOpen || !this.filters.results.length || this.previewingLayout) return;
+    void this.viewportController?.fit({
+      nodes: this.filters.results.map(({ id }) => ({ id })),
+      padding: 0.25,
+      maxZoom: 1,
+    });
   };
   readonly labelsQuery = getLiveLabels();
   readonly storedViewport = getStoredViewport();
@@ -161,6 +168,7 @@ export class BoardState implements BoardControls {
   vocabulary = $derived(this.labelsQuery.current ?? []);
   labelsReady = $derived(this.labelsQuery.ready);
   activeCards = $derived(this.#cards.filter((card) => !card.archived));
+  readonly filters = new MemoryFilters(this);
   archivedCards = $derived(this.#cards.filter((card) => card.archived));
   // A publication can occupy a proposed slot. Invalidate Apply instead of
   // silently rearranging new cards or hiding one under an old preview.
@@ -180,8 +188,6 @@ export class BoardState implements BoardControls {
   nodes = $derived<MemoryNode[]>(
     this.activeCards.map((card) => {
       const node = cardToMemoryNode(card);
-      if (this.highlighted && !this.highlighted.cardIds.includes(card.id))
-        node.class = "theme-dimmed";
       const move = this.layoutStale ? undefined : this.#layout?.moves.get(card.id);
       if (move) node.position = { ...move };
       return node;
@@ -212,7 +218,7 @@ export class BoardState implements BoardControls {
   archivedCount = $derived(this.archivedCards.length);
   canOpenMemories = $derived(this.boardReady && !this.previewingLayout);
   canEditBoard = $derived(!this.previewingLayout);
-  canReorganize = $derived(this.boardReady && this.nodes.length > 0 && !this.previewingLayout);
+  canReorganize = $derived(this.canOpenMemories && !this.listOpen && this.nodes.length > 0);
 
   constructor(userId: string) {
     this.#userId = userId;
@@ -542,7 +548,6 @@ export class BoardState implements BoardControls {
   previewLayout = async (): Promise<void> => {
     this.persistenceError = "";
     if (!this.canReorganize) return;
-    this.clearHighlight();
     const moves = new Map<string, Card["position"]>();
     const current = new Map(this.nodes.map(({ id, position }) => [id, { ...position }]));
     const preview = reflowClusters(this.nodes);

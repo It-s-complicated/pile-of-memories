@@ -11,14 +11,14 @@
   import { createBoardControls, MIN_ZOOM } from "./lib/board-controls.svelte.js";
   import ClusterLabels from "./components/ClusterLabels.svelte";
   import ClickableMiniMap from "./components/ClickableMiniMap.svelte";
-  import MemoryListDialog from "./components/MemoryListDialog.svelte";
+  import MemoryList from "./components/MemoryList.svelte";
   import ViewportStart from "./components/ViewportStart.svelte";
   import MemoryNodeComponent from "./components/MemoryNode.svelte";
   import MiniMapMemoryNode from "./components/MiniMapMemoryNode.svelte";
   import CaptureDialog from "./components/CaptureDialog.svelte";
   import ThemesDialog from "./components/ThemesDialog.svelte";
   import LabelsDialog from "./components/LabelsDialog.svelte";
-  import BoardTools from "./components/BoardTools.svelte";
+  import BoardNavigation from "./components/BoardNavigation.svelte";
   import CaptureButton from "./components/CaptureButton.svelte";
   import LayoutReview from "./components/LayoutReview.svelte";
   import BoardNotice from "./components/BoardNotice.svelte";
@@ -41,64 +41,61 @@
 </script>
 
 <main
-  class="canvas"
-  aria-label="Memory board"
+  class={["canvas", { list: board.listOpen }]}
+  aria-label={board.listOpen ? "Memory list" : "Memory board"}
   {@attach board.syncCards}
   bind:clientWidth={board.canvasWidth}
   bind:clientHeight={board.canvasHeight}
 >
-  <SvelteFlow
-    bind:nodes={board.nodes}
-    bind:viewport={board.viewport}
-    {nodeTypes}
-    minZoom={MIN_ZOOM}
-    maxZoom={1.5}
-    nodesDraggable={board.boardReady && !board.browseMode && !board.previewingLayout}
-    elementsSelectable={!board.browseMode && !board.previewingLayout}
-    panOnDrag={true}
-    deleteKey={[]}
-    onnodedragstart={() => (board.dragging = true)}
-    onnodedragstop={board.saveMovedCards}
-    onmovestart={() => (board.moving = true)}
-    onmoveend={board.saveViewport}
-  >
-    {#if board.boardReady}
-      <ViewportStart bind:this={board.viewportController} stored={board.storedViewport} />
-    {/if}
-    <ClusterLabels nodes={board.nodes} />
-    <Background variant={BackgroundVariant.Lines} gap={56} patternColor="var(--hairline)" />
-    <Controls position="top-right" showLock={false} fitViewOptions={{ maxZoom: 1 }} />
-    <ClickableMiniMap
-      position="bottom-left"
-      nodeComponent={MiniMapMemoryNode}
-      bgColor="var(--paper)"
-      width={220}
-      height={160}
-    />
-  </SvelteFlow>
-
-  <div class="drawer-plate">
-    <h1>Pile of Memories</h1>
-    {#if board.boardReady}
-      <p>
-        {board.nodes.length}
-        {board.nodes.length === 1 ? "memory" : "memories"} · {board.archivedCount} archived
-      </p>
-    {/if}
-  </div>
-
-  <BoardTools />
-
-  {#if board.previewingLayout}
+  {#if !board.previewingLayout}
+    <BoardNavigation />
+    <CaptureButton onclick={board.openCapture} />
+  {:else}
     <LayoutReview />
   {/if}
 
-  <CaptureButton disabled={board.previewingLayout} onclick={board.openCapture} />
+  <div class="board-surface" inert={board.listOpen}>
+    <SvelteFlow
+      bind:nodes={board.nodes}
+      bind:viewport={board.viewport}
+      {nodeTypes}
+      minZoom={MIN_ZOOM}
+      maxZoom={1.5}
+      nodesDraggable={board.boardReady && !board.browseMode && !board.previewingLayout}
+      elementsSelectable={!board.browseMode && !board.previewingLayout}
+      panOnDrag={true}
+      deleteKey={[]}
+      onnodedragstart={() => (board.dragging = true)}
+      onnodedragstop={board.saveMovedCards}
+      onmovestart={() => (board.moving = true)}
+      onmoveend={board.saveViewport}
+    >
+      {#if board.boardReady}
+        <ViewportStart bind:this={board.viewportController} stored={board.storedViewport} />
+      {/if}
+      <ClusterLabels nodes={board.nodes} />
+      <Background variant={BackgroundVariant.Lines} gap={56} patternColor="var(--hairline)" />
+      <Controls position="top-right" showLock={false} fitViewOptions={{ maxZoom: 1 }} />
+      <ClickableMiniMap
+        position="bottom-left"
+        nodeComponent={MiniMapMemoryNode}
+        bgColor="var(--paper)"
+        width={220}
+        height={160}
+      />
+    </SvelteFlow>
+  </div>
+
+  {#if board.listOpen}
+    <div class="list-surface">
+      <MemoryList />
+    </div>
+  {/if}
 
   {#if board.persistenceError}
     <BoardNotice message={board.persistenceError} role="alert" />
   {:else if board.memorySaved && !board.previewingLayout && !board.explorationSeedId}
-    <BoardNotice message="Memory saved" />
+    <BoardNotice message={board.filters.count ? "Memory saved. Filters still apply." : "Memory saved"} />
   {:else if board.layoutStale && !board.savingLayout}
     <BoardNotice message="Board changed. Cancel and reorganize again." />
   {:else if board.reorganizeStatus}
@@ -116,27 +113,18 @@
   {:else if board.themesQuery.error}
     <BoardNotice message="Living Themes unavailable." role="alert" onreconnect={board.reconnect} />
   {:else if board.cacheWarning}
-    <BoardNotice message={board.cacheWarning} />
+    <BoardNotice message={board.cacheWarning} ondismiss={() => (board.cacheWarning = "")} />
   {:else if !board.reconnecting && (!board.cardsQuery.connected || !board.labelsQuery.connected || !board.themesQuery.connected)}
     <BoardNotice message="Live updates paused." onreconnect={board.reconnect} />
   {/if}
 
-  {#if board.boardReady && board.nodes.length === 0}
+  {#if board.boardReady && !board.listOpen && board.nodes.length === 0}
     <div class="empty-hint">
       <span class="label">The drawer is empty</span>
       <span class="label">Catalog your first memory with the + button</span>
     </div>
   {/if}
 </main>
-
-{#if board.listOpen}
-  <MemoryListDialog
-    cards={board.activeCards}
-    themes={board.activeThemes}
-    onclose={board.closeList}
-    onlocate={board.locateMemory}
-  />
-{/if}
 
 {#if board.captureOpen || board.captureSaving}
   <CaptureDialog
@@ -203,13 +191,10 @@
 />
 
 <style>
-  .canvas :global(.svelte-flow__node.theme-dimmed) {
-    opacity: 0.22;
-  }
-
   .canvas {
     position: relative;
     height: 100dvh;
+    overflow: clip;
   }
 
   /* The drawer's inner edge: a fixed hairline frame around the sheet. */
@@ -223,37 +208,46 @@
     content: "";
   }
 
-  /* --- Floating chrome ------------------------------------------------- */
-
-  .drawer-plate {
+  .board-surface {
     position: absolute;
-    z-index: 6;
-    top: 0.9rem;
-    left: 1rem;
-    border: 1px solid var(--hairline);
-    border-radius: 3px;
-    padding: 0.45rem 0.7rem;
-    background: var(--paper);
-    box-shadow: var(--shadow-slip);
-    pointer-events: none;
+    inset: 0;
   }
 
-  .drawer-plate h1 {
-    margin: 0;
-    font-family: var(--font-label);
-    font-size: 0.78rem;
-    font-weight: 400;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--text);
+  .board-surface[inert] {
+    opacity: 0;
   }
 
-  .drawer-plate p {
-    margin: 0.25rem 0 0;
-    font-family: var(--font-label);
-    font-size: 0.68rem;
-    letter-spacing: 0.08em;
-    color: var(--muted);
+  .canvas.list {
+    display: grid;
+    grid-template-columns: 23rem minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    box-sizing: border-box;
+    gap: 1rem;
+    padding: var(--edge);
+  }
+
+  .list-surface {
+    min-height: 0;
+  }
+
+  @media (max-width: 1020px) {
+    .canvas.list {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 0;
+      background: var(--paper);
+      padding: var(--edge) 0 0;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .canvas.list {
+      padding-top: 0;
+    }
+
+    .canvas.list::after {
+      display: none;
+    }
   }
 
   .empty-hint {

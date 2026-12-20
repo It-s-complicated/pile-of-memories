@@ -392,8 +392,95 @@ it("frames the highlighted memories without moving any cards and clears the high
     { x: 3800, y: 800 },
     { x: -2500, y: 800 },
   ]);
-  expect(board.highlighted?.id).toBe(theme.id);
-  board.clearHighlight();
-  expect(board.highlighted).toBeUndefined();
+  board.openList();
+  expect(board.filters.results).toEqual([target]);
+  board.filters.reset();
+  expect(board.filters.results).toEqual([target, other]);
   expect(move).not.toHaveBeenCalled();
+});
+
+function activeTheme(title: string, cardIds: string[]) {
+  return {
+    id: crypto.randomUUID(),
+    title,
+    body: "",
+    status: "active" as const,
+    cardIds,
+    excludedIds: [],
+    pending: null,
+    updatedAt: 1,
+  };
+}
+
+it("shares overlapping themes, text, type and label filters across views without moving cards", () => {
+  const idea = { ...memory("idea"), title: "City walks", kind: "idea" as const, topics: ["Maps"] };
+  const walk = { ...memory("walk"), title: "City square", tags: ["Maps"] };
+  const hill = { ...memory("hill"), title: "Hill" };
+  const hidden = { ...memory("archived"), archived: true };
+  local.data = [idea, walk, hill, hidden];
+  const places = activeTheme("Places", [walk.id, idea.id]);
+  const routes = activeTheme("Routes", [walk.id, hill.id]);
+  themes.current = [places, routes];
+  const { board, initial } = withViewport();
+  board.filters.toggleTheme(places.id);
+  board.filters.toggleTheme(routes.id);
+  board.filters.update({ sort: "title-asc", tags: ["Maps"] });
+  board.filters.search = "CITY";
+  board.openList();
+  expect(board.filters.results).toEqual([walk, idea]);
+  board.filters.update({ kinds: ["idea"] });
+  board.closeList();
+  expect(board.filters.results).toEqual([idea]);
+  expect(board.viewport).toEqual(initial);
+  expect(board.nodes.map((node) => node.id)).toEqual(["idea", "walk", "hill"]);
+  board.filters.reset();
+  expect(board.filters.results).toEqual([walk, idea, hill]);
+  expect(move).not.toHaveBeenCalled();
+});
+
+it("restores selections without the query and ignores missing or inactive choices", () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => saved.get(key),
+    setItem: (key: string, value: string) => saved.set(key, value),
+  });
+  const a = { ...memory("a"), title: "Morning", tags: ["Light"] };
+  const b = { ...memory("b"), title: "Evening", tags: ["Night"] };
+  local.data = [a, b];
+  const days = activeTheme("Daylight", [a.id]);
+  const other = activeTheme("Hours", [b.id]);
+  themes.current = [days, other];
+  const { board } = withViewport();
+  board.filters.search = "absent";
+  board.filters.update({ themeIds: [days.id], tags: ["Light"] });
+  expect(board.filters.results).toEqual([]);
+  expect(withViewport().board.filters.results).toEqual([a]);
+  local.data = [{ ...a, tags: [] }, b];
+  themes.current = [
+    { ...days, status: "hidden" },
+    { ...other, status: "proposed" },
+  ];
+  const restored = withViewport().board;
+  expect(restored.activeThemes).toEqual([]);
+  expect(restored.filters.count).toBe(0);
+  expect(restored.filters.results).toEqual(local.data);
+});
+
+it("can clear an empty theme selection even if storage is blocked", () => {
+  vi.stubGlobal("localStorage", {
+    getItem: () => "{",
+    setItem: () => {
+      throw new Error("storage blocked");
+    },
+  });
+  const empty = activeTheme("No linked memories yet", []);
+  themes.current = [empty];
+  local.data = [memory("a")];
+  const { board, initial } = withViewport();
+  board.filters.toggleTheme(empty.id);
+  board.fitResults();
+  expect(board.viewport).toEqual(initial);
+  expect(board.filters.results).toEqual([]);
+  board.filters.reset();
+  expect(board.filters.results).toEqual(local.data);
 });
