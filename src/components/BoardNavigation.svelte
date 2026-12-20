@@ -316,12 +316,12 @@
   }
 
   @media (max-width: 430px) {
-    .results {
+    .results:has(.arrow) {
       flex-wrap: wrap;
       justify-content: space-between;
     }
 
-    .result-name {
+    .results:has(.arrow) .result-name {
       flex: 0 0 100%;
       box-sizing: border-box;
       display: flex;
@@ -330,7 +330,7 @@
       padding-block: 0.2rem;
     }
 
-    .result-name > :first-child {
+    .results:has(.arrow) .result-name > :first-child {
       flex: none;
     }
   }

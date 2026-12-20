@@ -40,8 +40,15 @@
     {/each}
   </div>
   <footer>
-    <button class="tool-button" type="button" onclick={() => readTheme()}>Manage themes</button>
-    <button class="card-button" type="button" popovertarget={id} popovertargetaction="hide">Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}</button>
+    {#if board.activeThemes.length}
+      <button class="tool-button" type="button" onclick={() => readTheme()}>Manage themes</button>
+      <button class="card-button" type="button" popovertarget={id} popovertargetaction="hide">
+        Show {filters.results.length} {filters.results.length === 1 ? "memory" : "memories"}
+      </button>
+    {:else}
+      <button class="tool-button" type="button" popovertarget={id} popovertargetaction="hide">Close</button>
+      <button class="card-button" type="button" onclick={() => readTheme()}>Manage themes</button>
+    {/if}
   </footer>
 </div>
 
