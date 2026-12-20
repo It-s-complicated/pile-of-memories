@@ -239,7 +239,7 @@
     overflow: hidden;
   }
 
-  .split :global(.capture-cluster) {
+  .split :global(.fab) {
     right: calc(var(--catalog-width) + 1.25rem);
   }
 
