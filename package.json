@@ -24,16 +24,16 @@
     "prepare": "svelte-kit sync"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@tanstack/ai": "^1.15.0",
     "@tanstack/ai-openai": "^1.5.0",
     "@tanstack/ai-typesafe": "^1.1.0",
     "@tanstack/svelte-db": "^1.0.0-rc.1.10",
-    "better-auth": "^1.7.30",
+    "better-auth": "^1.7.31",
     "drizzle-orm": "1.0.0-rc.6",
     "jose": "^6.3.1",
     "marked": "^18.4.2",
-    "svelte": "^5.61.1",
+    "svelte": "^5.62.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -52,7 +52,7 @@
     "@xyflow/svelte": "^1.7.1",
     "drizzle-kit": "1.0.0-rc.6",
     "fast-check": "^4.11.1",
-    "msw": "^3.0.11",
+    "msw": "^3.0.12",
     "pg": "^8.23.1",
     "svelte-check": "^4.8.1",
     "typescript": "6.0.3",
