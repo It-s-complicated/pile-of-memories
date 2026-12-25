@@ -720,4 +720,50 @@ describe("Pile of Memories MCP server", () => {
     expect(readHeader).toContain('error="insufficient_scope"');
     expect(readHeader).toContain(`scope="${MCP_READ_SCOPE}"`);
   });
+
+  it("enforces the 2,000-character body limit on MCP create, update, and enrich without blocking metadata updates on longer cards", async () => {
+    const rwAuth = makeAuth([MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+    const atLimit = "a".repeat(2_000);
+    const overLimit = "a".repeat(2_001);
+
+    const createdAtLimit = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: {
+          name: "create_memory",
+          arguments: { title: "At limit", body: atLimit },
+        },
+      },
+      rwAuth,
+    );
+    expect((parseToolJson(createdAtLimit.parsed).memory as Card).body).toBe(atLimit);
+
+    for (const call of [
+      { name: "create_memory", arguments: { title: "Too long", body: overLimit } },
+      { name: "update_memory", arguments: { id: CARD_1_ID, body: overLimit } },
+      { name: "enrich_memory", arguments: { body: overLimit } },
+    ]) {
+      const rejected = await rpcCall(handler, { method: "tools/call", params: call }, rwAuth);
+      const parsed = rejected.parsed as {
+        error?: { message: string };
+        result?: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      const message = parsed.error?.message ?? parsed.result?.content[0]?.text ?? "";
+      expect(parsed.error !== undefined || parsed.result?.isError === true).toBe(true);
+      expect(message).toContain("2000");
+    }
+
+    // Existing cards saved outside MCP with >2,000 chars can still have metadata updated.
+    cards[0]!.body = "x".repeat(3_500);
+    const metadataUpdate = await rpcCall(
+      handler,
+      {
+        method: "tools/call",
+        params: { name: "update_memory", arguments: { id: CARD_1_ID, archived: true } },
+      },
+      rwAuth,
+    );
+    expect((parseToolJson(metadataUpdate.parsed).memory as Card).archived).toBe(true);
+  });
 });
