@@ -55,10 +55,17 @@ import { placeMemory } from "./placement.js";
 
 const DEFAULT_NEARBY_LIMIT = 5;
 const MAX_ENRICHMENT_SOURCES = 8;
+const MAX_MCP_BODY_LENGTH = 2_000;
 const databaseErrorSchema = z.object({ code: z.string() }).loose();
 
 const rawLabelSchema = z.string().min(1).max(MAX_LABEL_LENGTH);
 const rawLabelsArraySchema = z.array(rawLabelSchema).max(MAX_LABELS);
+const mcpBodySchema = z
+  .string()
+  .max(
+    MAX_MCP_BODY_LENGTH,
+    `Body must be at most ${MAX_MCP_BODY_LENGTH} characters. Keep each memory concise and self-contained (at most 3 short paragraphs or 3–7 bullets).`,
+  );
 
 const sortSchema = z.enum([
   "updated-desc",
@@ -132,7 +139,11 @@ const listLabelsInput = z.object({
 });
 
 const enrichMemoryInput = z.object({
-  body: z.string().min(1).max(8_000).describe("Raw memory text or markdown to analyze."),
+  body: mcpBodySchema
+    .min(1)
+    .describe(
+      `Concise markdown memory text to analyze (at most 3 short paragraphs or 3–7 concise bullets; max ${MAX_MCP_BODY_LENGTH} characters).`,
+    ),
   title: z
     .string()
     .min(1)
@@ -150,11 +161,18 @@ const enrichMemoryInput = z.object({
 });
 
 const createMemoryInput = z.object({
-  title: z.string().min(1).optional().describe("Card title. Required unless autoEnrich is true."),
-  body: z
+  title: z
     .string()
+    .min(1)
     .optional()
-    .describe("Markdown body text (default: empty string; required when autoEnrich is true)."),
+    .describe(
+      "Short, scannable card title (aim for 2–5 words, ≤40 characters). Required unless autoEnrich is true.",
+    ),
+  body: mcpBodySchema
+    .optional()
+    .describe(
+      `Concise, self-contained markdown body with enough context and takeaway to stand on its own (at most 3 short paragraphs or 3–7 concise bullets; max ${MAX_MCP_BODY_LENGTH} characters; default: empty string; required when autoEnrich is true).`,
+    ),
   kind: cardKindSchema
     .optional()
     .describe(
@@ -191,8 +209,12 @@ const createMemoryInput = z.object({
 
 const updateMemoryInput = z.object({
   id: cardIdSchema.describe("UUIDv4 of the memory card to update."),
-  title: z.string().min(1).optional().describe("Updated title."),
-  body: z.string().optional().describe("Updated markdown body."),
+  title: z.string().min(1).optional().describe("Updated short, scannable title."),
+  body: mcpBodySchema
+    .optional()
+    .describe(
+      `Updated concise markdown body (at most 3 short paragraphs or 3–7 concise bullets; max ${MAX_MCP_BODY_LENGTH} characters).`,
+    ),
   kind: cardKindSchema.optional().describe('Updated kind: "memory", "idea", or "note".'),
   tags: rawLabelsArraySchema.optional().describe("Replacement list of existing managed tag names."),
   topics: rawLabelsArraySchema
@@ -565,8 +587,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
   const server = new McpServer(
     { name: "pile-of-memories", version: "1.0.0" },
     {
-      instructions:
-        "Personal spatial memory board storing markdown cards (memory, idea, note) organized with managed tags and topics. Each memory includes a direct board `url` (?memory=<id>), outgoing `linkedMemories`, incoming `backlinks`, and referenced `labelDetails`. Use `get_memory` (or `list_memories` with `includeNearby: true`) to also see spatially nearby cards on the canvas. To capture raw text using the board's own AI title/tag/topic pipeline, either preview first with `enrich_memory` then call `create_memory`, or call `create_memory` directly with `autoEnrich: true`. Check `list_labels` before assigning manual tags or topics, or add new vocabulary with `create_label`. Hard deletes are not exposed; archive cards with `update_memory({ id, archived: true })`.",
+      instructions: `Personal spatial memory board storing concise markdown cards (memory, idea, note) organized with managed tags and topics. Keep each card self-contained with enough context and takeaway to be useful later and to enrich well, but never a session transcript, changelog, or long report: aim for at most 3 short paragraphs or 3–7 concise bullets (hard limit ${MAX_MCP_BODY_LENGTH} characters) and a short scannable title (2–5 words, ≤40 characters). Do not split a single memory across multiple cards; only create multiple cards when the content represents genuinely distinct memories. Each memory includes a direct board \`url\` (?memory=<id>), outgoing \`linkedMemories\`, incoming \`backlinks\`, and referenced \`labelDetails\`. Use \`get_memory\` (or \`list_memories\` with \`includeNearby: true\`) to also see spatially nearby cards on the canvas. To capture text using the board's own AI title/tag/topic pipeline, either preview first with \`enrich_memory\` then call \`create_memory\`, or call \`create_memory\` directly with \`autoEnrich: true\`. Check \`list_labels\` before assigning manual tags or topics, or add new vocabulary with \`create_label\`. Hard deletes are not exposed; archive cards with \`update_memory({ id, archived: true })\`.`,
     },
   );
 
