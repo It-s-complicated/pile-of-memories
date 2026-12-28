@@ -46,111 +46,141 @@
     ),
   );
 
-  let page = $state<"catalog" | "edit" | "merge">("catalog");
-  let confirming = $state(false);
-  let editingId = $state<string>();
-  let editing = $derived(labels.find((label) => label.id === editingId));
+  type MergeView = {
+    kind: "merge";
+    step: "select" | "review";
+    sourceSearch: string;
+    sourceIds: string[];
+    targetId: string;
+    newName: string;
+    description: string;
+  };
+  type View = { kind: "catalog" } | { kind: "edit"; id?: string; previewing: boolean } | MergeView;
+  type Notice = { kind: "status" | "error"; text: string };
+
+  let view = $state<View>({ kind: "catalog" });
+  let notice = $state<Notice | null>(null);
+  let editingId = $derived(view.kind === "edit" ? view.id : undefined);
+  let editing = $derived(editingId ? labels.find((label) => label.id === editingId) : undefined);
   let removed = $derived(!!editingId && !editing);
   let labelForm = $derived(editingId ? saveLabel.for(editingId) : saveLabel);
   let name = $derived(labelForm.fields.name.value()?.trim());
   let kind = $derived(labelForm.fields.kind.value() ?? filter);
-  let failure = $state("");
-  let previewing = $state(false);
-  let message = $state("");
   let busy = $derived(labelForm.pending > 0 || deleteLabel.pending > 0 || mergeLabels.pending > 0);
   let available = $derived(ready && !loadError && !busy && !removed);
 
-  let sourceSearch = $state("");
+  let mergeView = $derived(view.kind === "merge" ? view : undefined);
   let choices = $derived(
-    group.filter((label) => label.name.toLowerCase().includes(sourceSearch.trim().toLowerCase())),
+    mergeView
+      ? group.filter((label) =>
+          label.name.toLowerCase().includes(mergeView.sourceSearch.trim().toLowerCase()),
+        )
+      : [],
   );
-  let sourceIds = $state<string[]>([]);
-  let targetId = $state("");
-  let newName = $state("");
-  let description = $state("");
-  let sources = $derived(group.filter(({ id }) => sourceIds.includes(id)));
-  let target = $derived(group.find(({ id }) => id === targetId));
-  let targetName = $derived(targetId ? target?.name : newName.trim());
+  let sources = $derived(
+    mergeView ? group.filter(({ id }) => mergeView.sourceIds.includes(id)) : [],
+  );
+  let target = $derived(
+    mergeView?.targetId ? group.find(({ id }) => id === mergeView.targetId) : undefined,
+  );
+  let targetName = $derived(
+    mergeView ? (mergeView.targetId ? target?.name : mergeView.newName.trim()) : undefined,
+  );
   let canMerge = $derived(
-    !!sources.length &&
-      sources.length === sourceIds.length &&
+    !!mergeView &&
+      !!sources.length &&
+      sources.length === mergeView.sourceIds.length &&
       !!targetName &&
-      !sourceIds.includes(targetId),
+      !mergeView.sourceIds.includes(mergeView.targetId),
   );
 
   let title = $derived.by(() => {
-    if (page === "catalog") return "Tags & topics";
-    if (page === "merge") return confirming ? "Review merge" : `Merge ${filter}s`;
-    return `${editingId ? "Edit" : "New"} ${filter}`;
+    if (view.kind === "catalog") return "Tags & topics";
+    if (view.kind === "merge") return view.step === "review" ? "Review merge" : `Merge ${filter}s`;
+    return `${view.id ? "Edit" : "New"} ${filter}`;
   });
+
+  function clearError() {
+    if (notice?.kind === "error") notice = null;
+  }
 
   function showCatalog() {
     labelForm.element?.reset();
-    editingId = undefined;
-    page = "catalog";
-    confirming = false;
-    failure = message = "";
+    view = { kind: "catalog" };
+    notice = null;
   }
 
   function back() {
-    if (confirming) confirming = false;
-    else if (page === "catalog") onclose();
+    if (view.kind === "merge" && view.step === "review") view.step = "select";
+    else if (view.kind === "catalog") onclose();
     else showCatalog();
   }
 
   function finish(text: string) {
     showCatalog();
     query = "";
-    message = text;
+    notice = { kind: "status", text };
     if (!connected) void onreconnect();
   }
 
   function edit(label?: ManagedLabel) {
-    previewing = false;
-    editingId = label?.id;
+    view = { kind: "edit", id: label?.id, previewing: false };
     labelForm.fields.set({
       id: label?.id,
       name: label?.name ?? "",
       kind: label?.kind ?? filter,
       description: label?.description ?? "",
     });
-    failure = message = "";
-    page = "edit";
+    notice = null;
   }
 
   function startMerge() {
-    sourceIds = [];
-    sourceSearch = targetId = newName = description = failure = message = "";
-    page = "merge";
+    notice = null;
+    view = {
+      kind: "merge",
+      step: "select",
+      sourceSearch: "",
+      sourceIds: [],
+      targetId: "",
+      newName: "",
+      description: "",
+    };
   }
 
   async function save(
     form: RemoteFormEnhanceInstance<z.input<typeof saveLabelSchema>, ManagedLabel>,
   ) {
     if (form.pending > 1 || !ready || loadError || removed) return;
-    failure = "";
+    clearError();
     try {
       if (!(await form.submit().updates())) {
-        previewing = false;
-        failure =
-          form.fields
-            .allIssues()
-            ?.map((issue) => issue.message)
-            .join(" ") || "Check the label and try again.";
+        if (view.kind === "edit") view.previewing = false;
+        notice = {
+          kind: "error",
+          text:
+            form.fields
+              .allIssues()
+              ?.map((issue) => issue.message)
+              .join(" ") || "Check the label and try again.",
+        };
         return;
       }
       filter = form.result?.kind ?? kind;
       finish(form.result ? `Saved “${form.result.name}”.` : "Label saved.");
     } catch (caught) {
-      previewing = false;
-      failure = getErrorMessage(caught, "Could not save. Please try again.");
+      if (view.kind === "edit") view.previewing = false;
+      notice = {
+        kind: "error",
+        text: getErrorMessage(caught, "Could not save. Please try again."),
+      };
     }
   }
 
   async function merge() {
-    if (!available || !canMerge || !targetName) return;
+    if (view.kind !== "merge" || !available || !canMerge || !targetName) return;
+    const { sourceIds, targetId, description } = view;
     const name = targetName;
-    failure = "";
+    clearError();
     try {
       await mergeLabels({
         kind: filter,
@@ -159,20 +189,26 @@
       });
       finish(`Merged into “${name}”.`);
     } catch (caught) {
-      confirming = false;
-      failure = getErrorMessage(caught, "Could not merge. Please try again.");
+      if (view.kind === "merge") view.step = "select";
+      notice = {
+        kind: "error",
+        text: getErrorMessage(caught, "Could not merge. Please try again."),
+      };
     }
   }
 
   async function remove() {
     if (!editing || !available) return;
     const { id, name } = editing;
-    failure = "";
+    clearError();
     try {
       await deleteLabel({ id });
       finish(`Deleted “${name}”. Its memories were kept.`);
     } catch (caught) {
-      failure = getErrorMessage(caught, "Could not delete. Please try again.");
+      notice = {
+        kind: "error",
+        text: getErrorMessage(caught, "Could not delete. Please try again."),
+      };
     }
   }
 </script>
@@ -187,7 +223,8 @@
           aria-pressed={filter === type}
           onclick={() => {
             filter = type;
-            message = query = "";
+            notice = null;
+            query = "";
           }}
         >
           {type === "tag" ? "Tags" : "Topics"} · {labels.filter((label) => label.kind === type)
@@ -221,7 +258,7 @@
 {/snippet}
 
 {#snippet editor()}
-  <form class="stack" id={formId} {...labelForm.enhance(save)} oninput={() => (failure = "")}>
+  <form class="stack" id={formId} {...labelForm.enhance(save)} oninput={clearError}>
     {#if editingId}<input {...labelForm.fields.id.as("hidden", editingId)} />{/if}
     <label class="memory-field">
       <span>Name</span>
@@ -260,7 +297,7 @@
   </form>
 {/snippet}
 
-{#snippet sourceList()}
+{#snippet sourceList(merge: MergeView)}
   <fieldset disabled={busy}>
     <legend>Replace {filter}s · {sources.length} selected</legend>
     <label class="memory-field">
@@ -268,12 +305,12 @@
         type="search"
         aria-label={`Find ${filter}s to replace`}
         placeholder="Find by name"
-        bind:value={sourceSearch}
+        bind:value={merge.sourceSearch}
       />
     </label>
-    {#if sources.length !== sourceIds.length}
+    {#if sources.length !== merge.sourceIds.length}
       <p role="alert">A selected {filter} is no longer available.</p>
-      <button type="button" class="secondary-button" onclick={() => (sourceIds = [])}>
+      <button type="button" class="secondary-button" onclick={() => (merge.sourceIds = [])}>
         Clear selection
       </button>
     {/if}
@@ -282,9 +319,9 @@
         <label class="choice">
           <input
             type="checkbox"
-            checked={sourceIds.includes(label.id)}
-            onchange={() => (sourceIds = toggled(sourceIds, label.id))}
-            disabled={label.id === targetId}
+            checked={merge.sourceIds.includes(label.id)}
+            onchange={() => (merge.sourceIds = toggled(merge.sourceIds, label.id))}
+            disabled={label.id === merge.targetId}
           />
           {label.name}
           <span class="usage">
@@ -298,22 +335,22 @@
   </fieldset>
 {/snippet}
 
-{#snippet destination()}
+{#snippet destination(merge: MergeView)}
   <label class="memory-field">
     <span>Merge into</span>
-    <select bind:value={targetId} disabled={busy} oninput={() => (failure = "")}>
+    <select bind:value={merge.targetId} disabled={busy} oninput={clearError}>
       <option value="">New {filter}</option>
       {#each group as label (label.id)}
-        <option value={label.id} disabled={sourceIds.includes(label.id)}>{label.name}</option>
+        <option value={label.id} disabled={merge.sourceIds.includes(label.id)}>{label.name}</option>
       {/each}
     </select>
   </label>
-  {#if !targetId}
+  {#if !merge.targetId}
     <label class="memory-field">
       <span>New {filter} name</span>
       <input
-        bind:value={newName}
-        oninput={() => (failure = "")}
+        bind:value={merge.newName}
+        oninput={clearError}
         maxlength={MAX_LABEL_LENGTH}
         required
         disabled={busy}
@@ -322,7 +359,7 @@
     <label class="memory-field">
       <span>Enrichment description</span>
       <textarea
-        bind:value={description}
+        bind:value={merge.description}
         rows="3"
         maxlength={MAX_LABEL_DESCRIPTION_LENGTH}
         disabled={busy}></textarea>
@@ -332,7 +369,7 @@
   {/if}
 {/snippet}
 
-{#snippet reviewMerge()}
+{#snippet reviewMerge(merge: MergeView)}
   <div class="stack">
     {#if canMerge}
       <p class="hint">
@@ -356,7 +393,7 @@
       <div>
         <h3 class="label">Keep one {filter}</h3>
         <LabelBadge name={targetName ?? ""} kind={filter} />
-        <p class="hint">{(target?.description ?? description) || "No description"}</p>
+        <p class="hint">{(target?.description ?? merge.description) || "No description"}</p>
       </div>
     {:else}
       <p role="alert">Your selection changed. Go back and choose the {filter}s again.</p>
@@ -365,14 +402,18 @@
 {/snippet}
 
 <ManagerDialog
-  section={page === "catalog" ? "Board tools" : "Tags & topics"}
+  section={view.kind === "catalog" ? "Board tools" : "Tags & topics"}
   {title}
-  wide={page !== "catalog" && !confirming}
+  wide={view.kind === "edit" || (view.kind === "merge" && view.step === "select")}
   {busy}
-  done={page === "catalog"}
+  done={view.kind === "catalog"}
   oncancel={back}
-  {message}
-  failure={removed ? "This label was removed. Copy any edits into a new label." : failure}
+  message={notice?.kind === "status" ? notice.text : ""}
+  failure={removed
+    ? "This label was removed. Copy any edits into a new label."
+    : notice?.kind === "error"
+      ? notice.text
+      : ""}
 >
   {#if loadError || (ready && !connected)}
     <div class="connection">
@@ -383,24 +424,24 @@
       </button>
     </div>
   {/if}
-  {#if page === "catalog"}
+  {#if view.kind === "catalog"}
     {#if ready && !loadError}
       {@render catalog()}
     {:else if !loadError}
       <p class="hint" role="status">Loading tags and topics…</p>
     {/if}
-  {:else if page === "merge"}
-    {#if confirming}
-      {@render reviewMerge()}
+  {:else if view.kind === "merge"}
+    {#if view.step === "review"}
+      {@render reviewMerge(view)}
     {:else}
       <LivePreview>
         <div class="stack">
-          {@render sourceList()}
-          {@render destination()}
+          {@render sourceList(view)}
+          {@render destination(view)}
         </div>
         {#snippet preview()}
-          {#if canMerge}
-            {@render reviewMerge()}
+          {#if canMerge && mergeView}
+            {@render reviewMerge(mergeView)}
           {:else}
             <p class="hint">
               {sources.length
@@ -412,7 +453,7 @@
       </LivePreview>
     {/if}
   {:else}
-    <LivePreview bind:reading={previewing}>
+    <LivePreview bind:reading={view.previewing}>
       {@render editor()}
       {#snippet preview()}
         <div class="stack">
@@ -448,7 +489,7 @@
   {/if}
 
   {#snippet actions()}
-    {#if page === "catalog"}
+    {#if view.kind === "catalog"}
       <button
         type="button"
         class="secondary-button"
@@ -460,13 +501,13 @@
       <button type="button" class="card-button" onclick={() => edit()} disabled={!available}>
         New {filter}
       </button>
-    {:else if confirming}
+    {:else if view.kind === "merge" && view.step === "review"}
       <button type="button" class="secondary-button" onclick={back} disabled={busy}>Back</button>
       <button type="button" class="card-button" onclick={merge} disabled={!available || !canMerge}>
         {busy ? "Merging…" : `Merge ${filter}s`}
       </button>
     {:else}
-      {#if editingId}
+      {#if view.kind === "edit" && view.id}
         <div class="delete">
           <DeleteAction disabled={!available} ondelete={remove}>
             {#if editing}
@@ -480,18 +521,20 @@
         </div>
       {/if}
       <button type="button" class="secondary-button" onclick={back} disabled={busy}>Cancel</button>
-      {#if page === "merge"}
+      {#if view.kind === "merge"}
         <button
           type="button"
           class="card-button"
-          onclick={() => (confirming = true)}
+          onclick={() => {
+            if (view.kind === "merge") view.step = "review";
+          }}
           disabled={!available || !canMerge}
         >
           Review merge
         </button>
       {:else}
         <button type="submit" form={formId} class="card-button" disabled={!available || !name}>
-          {busy ? "Saving…" : editingId ? "Save changes" : `Create ${kind}`}
+          {busy ? "Saving…" : view.id ? "Save changes" : `Create ${kind}`}
         </button>
       {/if}
     {/if}

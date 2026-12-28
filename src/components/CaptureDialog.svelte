@@ -23,6 +23,8 @@
     initialDraft?: IdeaDraft;
   } = $props();
 
+  type Phase = { kind: "editing"; error?: string } | { kind: "saving" } | { kind: "closing" };
+
   const draft = untrack(() => initialDraft);
   let title = $state(draft?.title ?? "");
   let kind = $state<CardKind>(draft?.kind ?? "idea");
@@ -32,9 +34,8 @@
       "",
   );
   let saveAsNew = $state(false);
-  let closing = $state(false);
-  let persistenceError = $state("");
-  const busy = $derived(saving || closing);
+  let phase = $state<Phase>({ kind: "editing" });
+  const busy = $derived(phase.kind !== "editing");
   const canSave = $derived(
     !busy && !!body.trim() && body.length <= 8000 && (!draft || !!title.trim()),
   );
@@ -50,6 +51,11 @@
     }).catch(() => {});
   });
 
+  function setPhase(next: Phase): void {
+    phase = next;
+    saving = next.kind === "saving";
+  }
+
   onMount(() => {
     void clearSharedMemoryUrl();
     return draftLifecycle.dismiss;
@@ -62,15 +68,14 @@
   function closeCapture(): void {
     if (busy || draftLifecycle.dismissed) return;
     // History traversal is asynchronous. A second Escape must not leave the board.
-    closing = true;
+    setPhase({ kind: "closing" });
     onclose();
   }
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!canSave) return;
-    saving = true;
-    persistenceError = "";
+    setPhase({ kind: "saving" });
     try {
       await draftLifecycle.save((id) =>
         oncreate({
@@ -89,12 +94,18 @@
         draftLifecycle.renewId();
         saveAsNew = true;
       }
-      persistenceError = getErrorMessage(error, "Could not confirm the save. Please try again.");
+      setPhase({
+        kind: "editing",
+        error: getErrorMessage(error, "Could not confirm the save. Please try again."),
+      });
       return;
-    } finally {
-      saving = false;
     }
-    closeCapture();
+    if (draftLifecycle.dismissed) {
+      setPhase({ kind: "editing" });
+      return;
+    }
+    setPhase({ kind: "closing" });
+    onclose();
   }
 </script>
 
@@ -144,13 +155,13 @@
         This text is {body.length} characters. Shorten it to 8,000 characters to save.
       </p>
     {/if}
-    {#if persistenceError}<p role="alert">{persistenceError}</p>{/if}
+    {#if phase.kind === "editing" && phase.error}<p role="alert">{phase.error}</p>{/if}
     <footer>
       <button type="button" class="secondary-button" disabled={busy} onclick={closeCapture}>
         Cancel
       </button>
       <button type="submit" class="card-button" disabled={!canSave}>
-        {saving ? "Saving…" : saveAsNew ? "Save as new memory" : "Save"}
+        {phase.kind === "saving" ? "Saving…" : saveAsNew ? "Save as new memory" : "Save"}
       </button>
     </footer>
   </form>

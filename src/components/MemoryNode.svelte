@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { type NodeProps } from "@xyflow/svelte";
   import type { RemoteFormEnhanceInstance } from "$app/server";
   import {
@@ -32,11 +33,10 @@
   const board = getBoardControls();
   let dimmed = $derived(board.canEditBoard && board.filters.matchIds?.has(id) === false);
   let browse = $derived(cardPersistence.browse());
-  let readOpen = $state(false);
+  let dialog = $state<"closed" | "read" | "edit">("closed");
   let parsedBody = $derived(parseMarkdown(data.body));
   let createdDate = $derived(compactDateFormatter.format(new Date(data.createdAt)));
   let updatedDate = $derived(compactDateFormatter.format(new Date(data.updatedAt)));
-  let editOpen = $state(false);
   let editForm = $derived(saveCard.for(id).preflight(updateCardFormSchema));
   const labelsQuery = getLiveLabels();
   let vocabulary = $derived(labelsQuery.current ?? []);
@@ -47,14 +47,14 @@
   let topicSuggestions = $derived(
     vocabulary.filter(({ kind }) => kind === "topic").map(({ name }) => name),
   );
-  let enrichmentGeneration = 0;
+  let editorSession: AbortController | undefined;
+  onDestroy(() => editorSession?.abort());
   let enriching = $derived(enrichMemory.pending > 0);
   let busy = $derived(editForm.pending > 0 || updateCard.pending > 0 || deleteCard.pending > 0);
-  let enrichmentStatus = $state("");
-  let saveError = $state("");
+  let editorNotice = $state<{ kind: "status" | "error"; text: string } | null>(null);
 
   function closeReader(): void {
-    readOpen = false;
+    if (dialog === "read") dialog = "closed";
   }
 
   function explore(): void {
@@ -63,7 +63,8 @@
   }
 
   function openEditor(): void {
-    enrichmentGeneration += 1;
+    editorSession?.abort();
+    editorSession = new AbortController();
     editForm.element?.reset();
     const fields = editForm.fields;
     fields.set({
@@ -76,58 +77,69 @@
         topics: [...data.topics],
       },
     });
-    enrichmentStatus = "";
-    saveError = "";
-    editOpen = true;
+    editorNotice = null;
+    dialog = "edit";
   }
 
   function closeEditor(): void {
-    enrichmentGeneration += 1;
-    editOpen = false;
+    if (dialog !== "edit") return;
+    editorSession?.abort();
+    editorSession = undefined;
+    dialog = "closed";
   }
 
   async function repeatEnrichment(): Promise<void> {
     const description = editForm.fields.changes.body.value()?.trim() ?? "";
     if (!description) {
-      saveError = "Add memory text before repeating enrichment.";
+      editorNotice = { kind: "error", text: "Add memory text before repeating enrichment." };
       return;
     }
 
-    const generation = ++enrichmentGeneration;
-    enrichmentStatus = "";
-    saveError = "";
+    const signal = editorSession?.signal;
+    editorNotice = null;
     try {
       const result = await enrichMemory({ description });
-      if (generation !== enrichmentGeneration) return;
+      if (signal?.aborted) return;
       const fields = editForm.fields.changes;
       fields.title.set(result.title);
       fields.kind.set(result.kind);
       fields.tags.set(result.tags);
       fields.topics.set(result.topics);
-      enrichmentStatus = "Fresh title, type, tags, and topics are ready. Save to keep them.";
+      editorNotice = {
+        kind: "status",
+        text: "Fresh title, type, tags, and topics are ready. Save to keep them.",
+      };
     } catch {
-      if (generation === enrichmentGeneration) saveError = "Enrichment failed. Try again.";
+      if (!signal?.aborted) {
+        editorNotice = { kind: "error", text: "Enrichment failed. Try again." };
+      }
     }
   }
 
   async function save(form: RemoteFormEnhanceInstance<UpdateCardFormInput, Card>): Promise<void> {
     if (form.pending > 1) return;
-    const generation = enrichmentGeneration;
-    saveError = "";
+    const signal = editorSession?.signal;
+    editorNotice = null;
     try {
-      if ((await cardPersistence.save(form)) && generation === enrichmentGeneration) closeEditor();
+      if ((await cardPersistence.save(form)) && !signal?.aborted) closeEditor();
     } catch (caught) {
-      saveError = getErrorMessage(caught, "Changes not saved. Please try again.");
+      if (!signal?.aborted) {
+        editorNotice = {
+          kind: "error",
+          text: getErrorMessage(caught, "Changes not saved. Please try again."),
+        };
+      }
     }
   }
 
   async function archive(): Promise<void> {
-    saveError = "";
+    const signal = editorSession?.signal;
+    editorNotice = null;
     try {
       await cardPersistence.update(id, { archived: true });
-      closeEditor();
+      if (!signal?.aborted) closeEditor();
     } catch {
-      saveError = "Memory not archived.";
+      if (!signal?.aborted) editorNotice = { kind: "error", text: "Memory not archived." };
     }
   }
 
@@ -135,12 +147,13 @@
     if (!confirm(`Permanently delete “${data.title || "Untitled memory"}”? This cannot be undone.`))
       return;
 
-    saveError = "";
+    const signal = editorSession?.signal;
+    editorNotice = null;
     try {
       await cardPersistence.delete(id);
-      closeEditor();
+      if (!signal?.aborted) closeEditor();
     } catch {
-      saveError = "Memory not deleted.";
+      if (!signal?.aborted) editorNotice = { kind: "error", text: "Memory not deleted." };
     }
   }
 </script>
@@ -235,12 +248,12 @@
       class="read-card"
       aria-label={`Read ${data.title || "Untitled memory"}`}
       disabled={!board.canOpenMemories}
-      onclick={() => (readOpen = true)}
+      onclick={() => (dialog = "read")}
     ></button>
   {/if}
 </article>
 
-{#if readOpen}
+{#if dialog === "read"}
   <dialog
     class="memory-dialog nodrag nopan nowheel"
     aria-labelledby={`read-memory-${id}`}
@@ -270,23 +283,14 @@
         >
           Explore from here
         </button>
-        <button
-          type="button"
-          class="secondary-button"
-          onclick={() => {
-            closeReader();
-            openEditor();
-          }}
-        >
-          Edit memory
-        </button>
+        <button type="button" class="secondary-button" onclick={openEditor}> Edit memory </button>
         <button type="submit" class="card-button">Done</button>
       </footer>
     </form>
   </dialog>
 {/if}
 
-{#if editOpen}
+{#if dialog === "edit"}
   <dialog
     class="memory-dialog nodrag nowheel"
     aria-labelledby={`edit-memory-${id}`}
@@ -362,11 +366,15 @@
         </button>
       </fieldset>
 
-      {#if enrichmentStatus}<p class="placement-note" role="status">{enrichmentStatus}</p>{/if}
+      {#if editorNotice?.kind === "status"}
+        <p class="placement-note" role="status">{editorNotice.text}</p>
+      {/if}
       {#each editForm.fields.allIssues() ?? [] as issue (issue)}
         <p class="save-error" role="alert">{issue.message}</p>
       {/each}
-      {#if saveError}<p class="save-error" role="alert">{saveError}</p>{/if}
+      {#if editorNotice?.kind === "error"}
+        <p class="save-error" role="alert">{editorNotice.text}</p>
+      {/if}
       <footer>
         <button type="button" class="danger-button" disabled={busy || enriching} onclick={remove}>
           Delete permanently
