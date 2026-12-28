@@ -50,6 +50,10 @@
     return state.last;
   }
 
+  function restoreLast<T>(last: { key: string; data: T } | undefined): RequestState<T> {
+    return last ? { status: "ready", key: last.key, data: last.data } : { status: "idle" };
+  }
+
   function resolveRequest<T>(state: RequestState<T>, key: string) {
     if (state.status === "loading" && state.key === key) {
       return { status: "loading" as const };
@@ -155,26 +159,32 @@
     try {
       const result = await suggestExploration({ seedId, question: question.trim(), sessionId });
       if (controller.signal.aborted) return;
-      relatedRequest = {
-        status: "ready",
-        key,
-        data: {
-          items: result.suggestions,
-          scannedCount: result.scannedCount,
-          totalCount: result.totalCount,
-        },
-      };
+      relatedRequest =
+        key === relatedKey
+          ? {
+              status: "ready",
+              key,
+              data: {
+                items: result.suggestions,
+                scannedCount: result.scannedCount,
+                totalCount: result.totalCount,
+              },
+            }
+          : restoreLast(last);
     } catch (caught) {
       if (controller.signal.aborted) return;
-      relatedRequest = {
-        status: "error",
-        key,
-        message: getErrorMessage(
-          caught,
-          "Related cards could not be found. Try again, or add cards yourself.",
-        ),
-        last,
-      };
+      relatedRequest =
+        key === relatedKey
+          ? {
+              status: "error",
+              key,
+              message: getErrorMessage(
+                caught,
+                "Related cards could not be found. Try again, or add cards yourself.",
+              ),
+              last,
+            }
+          : restoreLast(last);
     }
   }
 
@@ -193,15 +203,19 @@
         sessionId,
       });
       if (controller.signal.aborted) return;
-      reflectionRequest = { status: "ready", key, data: result };
+      reflectionRequest =
+        key === contextKey ? { status: "ready", key, data: result } : restoreLast(last);
     } catch (caught) {
       if (controller.signal.aborted) return;
-      reflectionRequest = {
-        status: "error",
-        key,
-        message: getErrorMessage(caught, "The reflection could not be completed. Try again."),
-        last,
-      };
+      reflectionRequest =
+        key === contextKey
+          ? {
+              status: "error",
+              key,
+              message: getErrorMessage(caught, "The reflection could not be completed. Try again."),
+              last,
+            }
+          : restoreLast(last);
     }
   }
 
