@@ -13,7 +13,7 @@ docs
 !.env.mock
 !.env.example
 .agents/skills/*
-!.agents/skills/board-review/
+!.agents/skills/evidence-review/
 memories.json
 .vitest/
 playwright-report/

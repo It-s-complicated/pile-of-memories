@@ -1,17 +1,25 @@
 {
-  "version": 1,
   "skills": {
+    "evidence-review": {
+      "commit": "c54ddb52626ca164c4d3297091b9002c4c611f0f",
+      "computedHash": "6aca887cb0791c309b02af24bc7906832ec5dfc443981ba1456a5628d17f515b",
+      "ref": "c54ddb52626ca164c4d3297091b9002c4c611f0f",
+      "skillPath": "skills/evidence-review/SKILL.md",
+      "source": "RNGesus/agent-skills",
+      "sourceType": "github"
+    },
     "tanstack-ai": {
-      "source": "TanStack/ai",
-      "sourceType": "github",
+      "computedHash": "5b4850563e94779f56813a2951fe935d95c902fc40401e534f4e62719fac6424",
       "skillPath": "skills/tanstack-ai/SKILL.md",
-      "computedHash": "ae5833375e48f07b2a1eeb9b57f6d57a5ec9d1fc8e2d091f7c4808bdbb48301f"
+      "source": "TanStack/ai",
+      "sourceType": "github"
     },
     "typesafe-ai": {
-      "source": "typesafe-ai/skills",
-      "sourceType": "github",
+      "computedHash": "e2d1f6d68a1a79d44d401b9c6ba1afa042b14787ea8fdb0c78b8ff5f4740db80",
       "skillPath": "skills/typesafe-ai/SKILL.md",
-      "computedHash": "9cd84c5e535dec8dec59917c110f9c00b4a61faadb86b432ec7e41051170af12"
+      "source": "typesafe-ai/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
