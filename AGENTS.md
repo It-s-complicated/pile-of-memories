@@ -50,14 +50,28 @@ Memory cards are Svelte Flow nodes with `type === "memory"`.
 
 For every diff or PR and before marking work ready, use the project’s
 [evidence-review skill](.agents/skills/evidence-review/SKILL.md).
-Keep reviews read-only; never mutate the author’s checkout to test a finding.
+Keep reviews read-only; the setup and verification commands below are for
+implementation or an authorized isolated environment, not the author’s checkout.
 Assign one role per independent reviewer; if alone, do two separate passes.
 
-- **Correctness:** For capture and placement, check that a failed save keeps the
-  draft and revealing a new card preserves zoom. Use the disposable board.
-- **Simplicity:** Check the installed Svelte Flow APIs before accepting custom
-  viewport coordination. Block implementation-coupled tests and missing or
-  unsupported “Simplicity exceptions”. Before a PR exists, flag what to document.
+**Correctness:** Use the disposable board for the relevant checks.
+
+- **Live edits:** Delay a snapshot or change data in a second session. A partial
+  cache must not erase saved links. Recheck destructive or replacement writes
+  against current server state and keep the draft on conflict.
+- **Capture and placement:** Failed saves keep the draft. Lost acknowledgements
+  and worker retries must not duplicate or overwrite a memory. Only finished
+  cards appear. Publication must not move existing cards. During manual
+  preview it invalidates Apply and defers reveal. Only the saving tab pans,
+  preserving zoom.
+- **Discovery and AI:** Check that owner decisions survive recomputation and
+  late replies, and undo uses only current evidence. With mocks, verify what
+  private data leaves the board, what authorizes background calls and how
+  retries, failures and cache reuse affect spending.
+
+**Simplicity:** Check the installed Svelte Flow APIs before accepting custom
+viewport coordination. Block implementation-coupled tests and missing or
+unsupported “Simplicity exceptions”. Before a PR exists, flag what to document.
 
 Give **Approve** or **Request changes** per role. Either can block.
 Cite the location, evidence, impact and smallest fix; separate suggestions.
@@ -70,6 +84,7 @@ The skill is a tracked install from `RNGesus/agent-skills`, pinned in
 - When changing capture, placement, or reorganization, read [GUIDED_MEMORY_PLACEMENT.md](GUIDED_MEMORY_PLACEMENT.md).
 - When changing visual design or background cluster labels, read [DESIGN.md](DESIGN.md).
 - For board UI changes, run `pnpm exec vp run test:ui` and review the [browser checks](README.md#browser-checks) screenshots. Extend the relevant journey with role or label locators and retrying assertions. Keep browser tests on the disposable fictional board.
+- When changing discovery or background judgments, read [Relationships](DATABASE_SCHEMA.md#relationships) and [Optional background TypeSafe judgment](README.md#optional-background-typesafe-judgment).
 - When changing persistence or schema, read [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) and [README.md — Browser cache](README.md#browser-cache).
 - When running locally, configuring authentication, or deploying, read [README.md — Development](README.md#development), [Authentication](README.md#authentication), and [Deployment](README.md#deployment).
 - When adding or changing a request to an external service (Pocket ID, OpenCode, TypeSafe), update its mock in `src/mocks`; read [README.md — Mock mode](README.md#mock-mode).

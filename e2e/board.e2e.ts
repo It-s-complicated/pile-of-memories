@@ -253,6 +253,45 @@ for (const action of ["Cancel", "Save"]) {
   });
 }
 
+test("a published capture pans only the saving tab and leaves the other editor open", async ({
+  page,
+  other,
+}) => {
+  await signIn(page);
+  const ferry = page.getByRole("article", { name: "Memory: Lantern ferry" });
+  await expect(ferry).toBeInViewport();
+  const before = (await ferry.boundingBox())!;
+
+  await signIn(other);
+  const otherFerry = other.getByRole("article", { name: "Memory: Lantern ferry" });
+  await expect(otherFerry).toBeInViewport();
+  const readingAt = (await otherFerry.boundingBox())!;
+  await otherFerry.getByRole("button", { name: "Edit" }).click();
+  const editor = other.getByRole("dialog");
+  await expect(editor).toBeVisible();
+
+  // Sketches places the new note near Pocket tide map, off the initial screen.
+  const text = "Sketches for a new tide chart";
+  await button(page, "New memory").click();
+  await draft(page).fill(text);
+  await button(page, "Save").click();
+  const note = { name: `Note: ${text}` };
+  await expect(page.getByRole("article", note)).toBeInViewport({ ratio: 1 });
+  await expect(ferry).not.toBeInViewport();
+  expect((await ferry.boundingBox())!.width).toBeCloseTo(before.width);
+
+  await expect(other.getByRole("article", { ...note, includeHidden: true })).toBeVisible();
+  await expect(editor).toBeVisible();
+  await other.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(other.getByRole("article", note)).not.toBeInViewport({ ratio: 1 });
+  expect(await otherFerry.boundingBox()).toMatchObject({
+    x: readingAt.x,
+    y: readingAt.y,
+    width: readingAt.width,
+  });
+});
+
 test("keyboard Locate reveals and focuses the match, Clear and Escape return focus", async ({
   page,
 }) => {
@@ -315,8 +354,7 @@ test("Escape backs out of a deletion without losing the edit and returns to Boar
 
 test("a tag removed in a second session cannot be deleted twice or recreated by saving a draft", async ({
   page,
-  browser,
-  baseURL,
+  other,
 }) => {
   await manage(page, "Tags & topics");
   const dialog = page.getByRole("dialog");
@@ -325,12 +363,6 @@ test("a tag removed in a second session cannot be deleted twice or recreated by 
   await name.fill("Night walks");
   await button(page, "Delete").click();
   await expect(dialog).toContainText("2 memories");
-  // Separate contexts keep the two boards' live streams off the same HTTP/1 connection pool.
-  const other = await browser.newPage({ baseURL });
-  await other.route(
-    (url) => url.origin !== baseURL,
-    (route) => route.abort(),
-  );
   await manage(other, "Tags & topics");
   await other
     .getByRole("dialog")
@@ -339,7 +371,6 @@ test("a tag removed in a second session cannot be deleted twice or recreated by 
   await button(other, "Delete").click();
   await button(other, "Delete permanently").click();
   await expect(other.getByRole("dialog").getByRole("status")).toContainText("Deleted");
-  await other.close();
   await expect(dialog.getByRole("alert")).toContainText("removed");
   await expect(button(page, "Delete permanently")).toBeDisabled();
   await button(page, "Back").click();
@@ -426,12 +457,50 @@ test("retry a conflicting topic merge with the selected source and new descripti
   );
 });
 
-test("renaming a theme keeps both original memories on the board", async ({ page }) => {
+test("renaming a theme keeps both original memories when card updates lag", async ({
+  page,
+  other,
+}) => {
+  await signIn(other);
+  const market = other.getByRole("article", { name: "Note: Night market" });
+  await market.getByRole("button", { name: "Edit" }).click();
+  await button(other, "Archive").click();
+  await button(other, "Board tools").click();
+  await other.getByRole("button", { name: /Archive 1/ }).click();
+
+  // Playwright routes can pause a request, but not updates on an open stream.
+  // Let the first snapshot through, then hold card updates while themes stay live.
+  const resume = Promise.withResolvers<void>();
+  let paused = false;
+  await page.exposeFunction("waitForCards", () => (paused ? resume.promise : undefined));
+  await page.addInitScript(() => {
+    const request = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await request(...args);
+      if (!response.url.endsWith("/getLiveCards") || !response.body) return response;
+      const body = response.body.pipeThrough(
+        new TransformStream({
+          async transform(chunk, controller) {
+            await (window as typeof window & { waitForCards(): Promise<void> }).waitForCards();
+            controller.enqueue(chunk);
+          },
+        }),
+      );
+      return new Response(body, response);
+    };
+  });
+
   await manage(page, "Living Themes");
   const dialog = page.getByRole("dialog");
   await button(page, "After dark").click();
+  await expect(dialog).toContainText("Linked memories · 1");
+  paused = true;
+  await button(other, "Restore").click();
+  await expect(dialog).toContainText("Linked memories · 2");
   await dialog.getByRole("button", { name: "Edit", exact: true }).click();
   await dialog.getByRole("textbox", { name: "Title" }).fill("Harbour nights");
+  await expect(dialog.getByRole("checkbox", { name: /Night market/ })).toBeHidden();
+  resume.resolve();
   await expect(dialog.getByRole("checkbox", { name: /Lantern ferry/ })).toBeChecked();
   await expect(dialog.getByRole("checkbox", { name: /Night market/ })).toBeChecked();
   await button(page, "Save theme").click();
