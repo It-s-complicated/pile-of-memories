@@ -327,23 +327,26 @@ function toMemoryReference(card: Card, origin: string): MemoryReference {
   };
 }
 
-function buildLinkGraph(cards: Card[], origin: string) {
-  const byId = new Map(cards.map((card) => [card.id, card]));
+function buildLinkGraph(cards: Card[], requested: Card[], origin: string) {
   const outgoing = new Map<string, MemoryReference[]>();
   const incoming = new Map<string, MemoryReference[]>();
+  if (!requested.length) return { outgoing, incoming };
+  for (const card of requested) {
+    outgoing.set(card.id, []);
+    incoming.set(card.id, []);
+  }
 
+  // Off-page and archived cards can link in either direction. Only build references we return.
+  const byId = new Map(cards.map((card) => [card.id, card]));
   for (const card of cards) {
-    const refs: MemoryReference[] = [];
+    const refs = outgoing.get(card.id);
     for (const targetId of memorySourceIds(card.body, origin)) {
       if (targetId === card.id) continue;
       const target = byId.get(targetId);
       if (!target) continue;
-      refs.push(toMemoryReference(target, origin));
-      const existingBacklinks = incoming.get(targetId) ?? [];
-      existingBacklinks.push(toMemoryReference(card, origin));
-      incoming.set(targetId, existingBacklinks);
+      refs?.push(toMemoryReference(target, origin));
+      incoming.get(targetId)?.push(toMemoryReference(card, origin));
     }
-    outgoing.set(card.id, refs);
   }
 
   return { outgoing, incoming };
@@ -540,10 +543,6 @@ function resolveDependencies(deps: MemoriesMcpDependencies): ResolvedMemoriesMcp
  * reversible write tools. Hard deletes (`removeCard`, `deleteLabel`) are
  * intentionally omitted; archiving via `update_memory` is the reversible path.
  */
-export function createMemoriesMcpServer(deps: MemoriesMcpDependencies = {}): McpServer {
-  return buildMemoriesMcpServer(resolveDependencies(deps));
-}
-
 function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServer {
   const {
     findCard,
@@ -587,7 +586,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
   const server = new McpServer(
     { name: "pile-of-memories", version: "1.0.0" },
     {
-      instructions: `Personal spatial memory board storing concise markdown cards (memory, idea, note) organized with managed tags and topics. Keep each card self-contained with enough context and takeaway to be useful later and to enrich well, but never a session transcript, changelog, or long report: aim for at most 3 short paragraphs or 3–7 concise bullets (hard limit ${MAX_MCP_BODY_LENGTH} characters) and a short scannable title (2–5 words, ≤40 characters). Do not split a single memory across multiple cards; only create multiple cards when the content represents genuinely distinct memories. Each memory includes a direct board \`url\` (?memory=<id>), outgoing \`linkedMemories\`, incoming \`backlinks\`, and referenced \`labelDetails\`. Use \`get_memory\` (or \`list_memories\` with \`includeNearby: true\`) to also see spatially nearby cards on the canvas. To capture text using the board's own AI title/tag/topic pipeline, either preview first with \`enrich_memory\` then call \`create_memory\`, or call \`create_memory\` directly with \`autoEnrich: true\`. Check \`list_labels\` before assigning manual tags or topics, or add new vocabulary with \`create_label\`. Hard deletes are not exposed; archive cards with \`update_memory({ id, archived: true })\`.`,
+      instructions: `Personal spatial memory board storing concise markdown cards (memory, idea, note) organized with managed tags and topics. Keep each card self-contained with enough context and takeaway to be useful later and to enrich well, but never a session transcript, changelog, or long report: aim for at most 3 short paragraphs or 3–7 concise bullets (hard limit ${MAX_MCP_BODY_LENGTH} characters) and a short scannable title (2–5 words, ≤40 characters). Do not split a single memory across multiple cards; only create multiple cards when the content represents genuinely distinct memories. In \`list_memories\` and \`get_memory\`, each memory includes a direct board \`url\` (?memory=<id>), outgoing \`linkedMemories\` and incoming \`backlinks\`. Both tools return \`labelDetails\` once at the top level for all returned memories. Use \`get_memory\` (or \`list_memories\` with \`includeNearby: true\`) to also see spatially nearby cards on the canvas. To capture text using the board's own AI title/tag/topic pipeline, either preview first with \`enrich_memory\` then call \`create_memory\`, or call \`create_memory\` directly with \`autoEnrich: true\`. Check \`list_labels\` before assigning manual tags or topics, or add new vocabulary with \`create_label\`. Hard deletes are not exposed; archive cards with \`update_memory({ id, archived: true })\`.`,
     },
   );
 
@@ -656,7 +655,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
       });
       const page = sorted.slice(offset, offset + limit);
       const origin = resolveOrigin();
-      const graph = buildLinkGraph(allCards, origin);
+      const graph = buildLinkGraph(allCards, page, origin);
       const nearbyLimit = args.includeNearby ? DEFAULT_NEARBY_LIMIT : undefined;
 
       return jsonTextResult({
@@ -698,7 +697,7 @@ function buildMemoriesMcpServer(deps: ResolvedMemoriesMcpDependencies): McpServe
 
       const [allCards, vocabulary] = await Promise.all([listCards(), listLabels()]);
       const origin = resolveOrigin();
-      const graph = buildLinkGraph(allCards, origin);
+      const graph = buildLinkGraph(allCards, [card], origin);
       return jsonTextResult({
         memory: attachMemoryContext(
           card,

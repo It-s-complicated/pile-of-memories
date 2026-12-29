@@ -383,7 +383,53 @@ describe("Pile of Memories MCP server", () => {
         )
       ).parsed,
     );
-    expect((archivedRes.memory as { nearbyMemories: unknown[] }).nearbyMemories).toEqual([]);
+    expect(archivedRes.memory).toMatchObject({
+      backlinks: [{ id: CARD_3_ID }],
+      nearbyMemories: [],
+    });
+  });
+
+  it("keeps links across page boundaries and ignores self, missing and duplicate targets", async () => {
+    cards[0]!.body = [
+      `[Self](?memory=${CARD_1_ID})`,
+      `[Missing](?memory=${CARD_NEW_ID})`,
+      `[Sketch](?memory=${CARD_2_ID})`,
+      `[Again](?memory=${CARD_2_ID})`,
+    ].join(" ");
+    cards[1]!.body = `[Homelab](?memory=${CARD_1_ID})`;
+    const readAuth = makeAuth([MCP_READ_SCOPE]);
+    const page = async (offset: number) => {
+      const { parsed } = await rpcCall(
+        handler,
+        {
+          method: "tools/call",
+          params: { name: "list_memories", arguments: { archived: "all", limit: 1, offset } },
+        },
+        readAuth,
+      );
+      return parseToolJson(parsed);
+    };
+
+    expect(await page(0)).toMatchObject({
+      memories: [
+        {
+          id: CARD_1_ID,
+          linkedMemories: [{ id: CARD_2_ID, archived: true }],
+          backlinks: [{ id: CARD_2_ID, archived: true }],
+        },
+      ],
+    });
+    expect(await page(1)).toMatchObject({
+      total: 2,
+      memories: [
+        {
+          id: CARD_2_ID,
+          linkedMemories: [{ id: CARD_1_ID }],
+          backlinks: [{ id: CARD_1_ID }],
+        },
+      ],
+    });
+    expect(await page(2)).toMatchObject({ total: 2, count: 0, memories: [], labelDetails: [] });
   });
 
   it("supports two-step enrich_memory preview and one-step create_memory with autoEnrich", async () => {
