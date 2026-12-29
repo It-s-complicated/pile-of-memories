@@ -5,7 +5,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 
 // The board is a single shared dataset. A fresh browser context alone would
 // leave saves behind for later tests, other browsers and retries.
-export const test = base.extend({
+export const test = base.extend<{ other: Page }>({
   baseURL: async ({ browserName }, use, { parallelIndex }) => {
     const port = Number(process.env.UI_TEST_PORT ?? 5191) + parallelIndex;
     const server = fork(new URL("./server.ts", import.meta.url), {
@@ -22,6 +22,16 @@ export const test = base.extend({
       if (server.connected) server.disconnect();
       await exited;
     }
+  },
+  // Two boards' live streams would exhaust a single HTTP/1 connection pool.
+  other: async ({ browser, baseURL }, use) => {
+    const page = await browser.newPage({ baseURL });
+    await page.route(
+      (url) => url.origin !== baseURL,
+      (route) => route.abort(),
+    );
+    await use(page);
+    await page.close();
   },
   context: async ({ context, baseURL }, use) => {
     await context.route(
