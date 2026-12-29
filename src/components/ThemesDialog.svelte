@@ -36,12 +36,22 @@
     onhighlight: (theme: Theme) => void;
   } = $props();
 
+  type EditMode = {
+    kind: "edit";
+    original?: Theme;
+    draft: ThemeDraft;
+    search: string;
+    linkedOnly: boolean;
+    previewing: boolean;
+  };
+  type Mode = { kind: "browse" } | { kind: "request-review" } | EditMode;
+  type Notice = { kind: "status" | "error"; text: string };
+
   const formId = $props.id();
   let selected = $derived(themes.find((t) => t.id === selectedId));
   let byId = $derived(new Map(cards.map((c) => [c.id, c])));
-  let draft = $state<ThemeDraft>();
-  let original = $state.raw<Theme>();
-  let requesting = $state(false);
+  let mode = $state<Mode>({ kind: "browse" });
+  let notice = $state<Notice | null>(null);
   let query = $state("");
   let term = $derived(query.trim().toLowerCase());
   let results = $derived(
@@ -51,97 +61,104 @@
       ),
     ),
   );
-  let search = $state("");
-  let linkedOnly = $state(false);
-  let matches = $derived(
-    cards.filter(
-      (c) =>
-        (!linkedOnly || draft?.cardIds.includes(c.id)) &&
-        c.title.toLowerCase().includes(search.trim().toLowerCase()),
-    ),
-  );
-  let message = $state("");
-  let failure = $state("");
-  let previewing = $state(false);
+  let matches = $derived.by(() => {
+    if (mode.kind !== "edit") return [];
+    const { linkedOnly, draft, search } = mode;
+    const term = search.trim().toLowerCase();
+    return cards.filter(
+      (c) => (!linkedOnly || draft.cardIds.includes(c.id)) && c.title.toLowerCase().includes(term),
+    );
+  });
   let busy = $derived(!!editTheme.pending || !!reviewThemes.pending);
   let suggestion = $derived(
     selected?.pending ?? (selected?.status === "proposed" ? selected : null),
   );
   let stale = $derived(!!suggestion && !validProposalSources(suggestion, byId));
-  let accepting = $derived(original?.pending || original?.status === "proposed");
+  let accepting = $derived(
+    mode.kind === "edit" && !!(mode.original?.pending || mode.original?.status === "proposed"),
+  );
 
   let title = $derived.by(() => {
-    if (draft) return original ? "Edit theme" : "New theme";
-    if (requesting) return "Request proposals";
+    if (mode.kind === "edit") return mode.original ? "Edit theme" : "New theme";
+    if (mode.kind === "request-review") return "Request proposals";
     if (!selected) return "Living Themes";
     return suggestion ? "Review proposal" : "Theme details";
   });
 
   function select(id?: string) {
-    draft = undefined;
+    mode = { kind: "browse" };
     selectedId = id;
-    failure = message = "";
+    notice = null;
   }
 
   function back() {
-    if (draft) select(original?.id);
-    else if (requesting) {
-      requesting = false;
-      failure = "";
+    if (mode.kind === "edit") select(mode.original?.id);
+    else if (mode.kind === "request-review") {
+      mode = { kind: "browse" };
+      notice = null;
     } else onclose();
   }
 
   function edit(theme?: Theme) {
-    previewing = false;
-    original = theme;
     const source = theme?.pending ?? theme;
-    draft = source
-      ? {
-          title: source.title,
-          body: source.body,
-          // Saved themes already carry active memberships. Only a pending proposal
-          // can still reference a source that was archived or removed.
-          cardIds: theme?.pending
-            ? source.cardIds.filter((id) => byId.has(id))
-            : [...source.cardIds],
-        }
-      : { title: "", body: "", cardIds: [] };
-    linkedOnly = false;
-    failure = message = search = "";
+    mode = {
+      kind: "edit",
+      original: theme,
+      draft: source
+        ? {
+            title: source.title,
+            body: source.body,
+            // Saved themes already carry active memberships. Only a pending proposal
+            // can still reference a source that was archived or removed.
+            cardIds: theme?.pending
+              ? source.cardIds.filter((id) => byId.has(id))
+              : [...source.cardIds],
+          }
+        : { title: "", body: "", cardIds: [] },
+      search: "",
+      linkedOnly: false,
+      previewing: false,
+    };
+    notice = null;
   }
 
   function cite(card: Card) {
-    if (!draft) return;
-    if (!draft.cardIds.includes(card.id)) draft.cardIds.push(card.id);
+    if (mode.kind !== "edit") return;
+    if (!mode.draft.cardIds.includes(card.id)) mode.draft.cardIds.push(card.id);
     const title = card.title.replace(/[\\[\]]/g, "\\$&").replace(/\r?\n/g, " ");
-    draft.body += `${draft.body ? " " : ""}[${title}](?memory=${card.id})`;
-    message = `Linked and cited “${card.title}”.`;
+    mode.draft.body += `${mode.draft.body ? " " : ""}[${title}](?memory=${card.id})`;
+    notice = { kind: "status", text: `Linked and cited “${card.title}”.` };
   }
 
   async function save(input: ThemeAction) {
     if (busy) return;
-    failure = message = "";
+    notice = null;
     try {
       const id = await editTheme(input);
       select(input.action === "delete" ? undefined : id);
-      if (input.action === "delete") message = "Theme deleted. Its memories were kept.";
+      if (input.action === "delete") {
+        notice = { kind: "status", text: "Theme deleted. Its memories were kept." };
+      }
     } catch (e) {
-      previewing = false;
-      failure = getErrorMessage(e);
+      if (mode.kind === "edit") mode.previewing = false;
+      notice = { kind: "error", text: getErrorMessage(e) };
     }
   }
 
   async function review() {
-    failure = message = "";
+    notice = null;
     try {
       const count = await reviewThemes();
-      requesting = false;
+      mode = { kind: "browse" };
       if (count) query = "";
-      message = count
-        ? `${count} new ${count === 1 ? "proposal" : "proposals"} received.`
-        : "No new changes to suggest.";
+      notice = {
+        kind: "status",
+        text: count
+          ? `${count} new ${count === 1 ? "proposal" : "proposals"} received.`
+          : "No new changes to suggest.",
+      };
     } catch (e) {
-      failure = getErrorMessage(e);
+      notice = { kind: "error", text: getErrorMessage(e) };
     }
   }
 </script>
@@ -310,9 +327,9 @@
   </label>
 {/snippet}
 
-{#snippet links(version: ThemeDraft)}
+{#snippet links(editing: EditMode)}
   <fieldset disabled={busy}>
-    <legend>Linked memories · {version.cardIds.length}</legend>
+    <legend>Linked memories · {editing.draft.cardIds.length}</legend>
     <p class="hint">
       Select memories to link them. Cite also inserts a Markdown link at the end of the synthesis.
     </p>
@@ -321,11 +338,11 @@
         type="search"
         aria-label="Find memories"
         placeholder="Find by title"
-        bind:value={search}
+        bind:value={editing.search}
       />
     </label>
     <label class="choice">
-      <input type="checkbox" bind:checked={linkedOnly} />
+      <input type="checkbox" bind:checked={editing.linkedOnly} />
       Linked only
     </label>
     <div class="choices">
@@ -334,10 +351,10 @@
           <label class="choice">
             <input
               type="checkbox"
-              checked={version.cardIds.includes(card.id)}
+              checked={editing.draft.cardIds.includes(card.id)}
               onchange={() => {
-                version.cardIds = toggled(version.cardIds, card.id);
-                message = "";
+                editing.draft.cardIds = toggled(editing.draft.cardIds, card.id);
+                if (notice?.kind === "status") notice = null;
               }}
             />
             {card.title}
@@ -359,43 +376,48 @@
 {/snippet}
 
 <ManagerDialog
-  section={draft || selected || requesting ? "Living Themes" : "Board tools"}
+  section={mode.kind !== "browse" || selected ? "Living Themes" : "Board tools"}
   {title}
   {busy}
-  {message}
-  {failure}
+  message={notice?.kind === "status" ? notice.text : ""}
+  failure={notice?.kind === "error" ? notice.text : ""}
   oncancel={back}
-  done={!draft && !requesting}
-  wide={!!draft || !!selected?.pending}
+  done={mode.kind === "browse"}
+  wide={mode.kind === "edit" || (mode.kind === "browse" && !!selected?.pending)}
 >
-  {#if draft}
-    <LivePreview bind:reading={previewing}>
+  {#if mode.kind === "edit"}
+    <LivePreview bind:reading={mode.previewing}>
       <div class="stack">
         <form
           class="stack"
           id={formId}
           onsubmit={(e) => {
             e.preventDefault();
-            if (!draft?.title.trim()) return;
+            if (mode.kind !== "edit" || !mode.draft.title.trim()) return;
             void save(
-              original
-                ? { action: "save", id: original.id, updatedAt: original.updatedAt, draft }
-                : { action: "create", draft },
+              mode.original
+                ? {
+                    action: "save",
+                    id: mode.original.id,
+                    updatedAt: mode.original.updatedAt,
+                    draft: mode.draft,
+                  }
+                : { action: "create", draft: mode.draft },
             );
           }}
         >
-          {@render writing(draft)}
+          {@render writing(mode.draft)}
         </form>
         <!-- Enter in the source search must not submit the theme form. -->
-        {@render links(draft)}
+        {@render links(mode)}
       </div>
       {#snippet preview()}
-        {#if draft}
-          {@render reading(draft, accepting ? "Proposed reading" : "Draft")}
+        {#if mode.kind === "edit"}
+          {@render reading(mode.draft, accepting ? "Proposed reading" : "Draft")}
         {/if}
       {/snippet}
     </LivePreview>
-  {:else if requesting}
+  {:else if mode.kind === "request-review"}
     <div class="stack">
       <strong>Ask OpenCode to suggest new themes and updates?</strong>
       <p class="hint">
@@ -411,17 +433,17 @@
   {/if}
 
   {#snippet actions()}
-    {#if draft}
+    {#if mode.kind === "edit"}
       <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>
       <button
         type="submit"
         form={formId}
         class="card-button"
-        disabled={busy || !draft.title.trim()}
+        disabled={busy || !mode.draft.title.trim()}
       >
         {busy ? "Saving…" : accepting ? "Accept & save" : "Save theme"}
       </button>
-    {:else if requesting}
+    {:else if mode.kind === "request-review"}
       <button type="button" class="secondary-button" disabled={busy} onclick={back}>Cancel</button>
       <button
         type="button"
@@ -479,8 +501,8 @@
         class="secondary-button"
         disabled={busy || !ready || loadError || !cards.length}
         onclick={() => {
-          message = failure = "";
-          requesting = true;
+          notice = null;
+          mode = { kind: "request-review" };
         }}
       >
         Review themes

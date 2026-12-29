@@ -33,6 +33,41 @@
     memorySaved?: boolean;
   } = $props();
 
+  type SuggestionData = {
+    items: ExplorationSuggestion[];
+    scannedCount: number;
+    totalCount: number;
+  };
+  type RequestState<T> =
+    | { status: "idle" }
+    | { status: "loading"; key: string; last?: { key: string; data: T } }
+    | { status: "ready"; key: string; data: T }
+    | { status: "error"; key: string; message: string; last?: { key: string; data: T } };
+
+  function lastResult<T>(state: RequestState<T>): { key: string; data: T } | undefined {
+    if (state.status === "ready") return { key: state.key, data: state.data };
+    if (state.status === "idle") return undefined;
+    return state.last;
+  }
+
+  function restoreLast<T>(last: { key: string; data: T } | undefined): RequestState<T> {
+    return last ? { status: "ready", key: last.key, data: last.data } : { status: "idle" };
+  }
+
+  function resolveRequest<T>(state: RequestState<T>, key: string) {
+    if (state.status === "loading" && state.key === key) {
+      return { status: "loading" as const };
+    }
+    if (state.status === "error" && state.key === key) {
+      return { status: "error" as const, message: state.message };
+    }
+    const cached = lastResult(state);
+    if (cached?.key === key) {
+      return { status: "ready" as const, data: cached.data };
+    }
+    return { status: "empty" as const, stale: !!cached };
+  }
+
   const dialogId = $props.id();
   const sessionId = crypto.randomUUID();
   const selectionSources: Record<string, "suggested" | "manual"> = {};
@@ -40,20 +75,10 @@
   let additionalIds = $state<string[]>([]);
   let search = $state("");
   let expandedSourceId = $state("");
-  let suggestions = $state.raw<{
-    key: string;
-    items: ExplorationSuggestion[];
-    scannedCount: number;
-    totalCount: number;
-  }>();
-  let reflection = $state.raw<{ key: string; result: ReflectionResult }>();
-  let relatedError = $state<{ key: string; message: string }>();
-  let reflectionError = $state<{ key: string; message: string }>();
-  let findingKey = $state<string>();
-  let reflectingKey = $state<string>();
-  let relatedGeneration = 0;
-  let reflectionGeneration = 0;
-  let mounted = false;
+  let relatedRequest = $state.raw<RequestState<SuggestionData>>({ status: "idle" });
+  let reflectionRequest = $state.raw<RequestState<ReflectionResult>>({ status: "idle" });
+  let relatedAbort: AbortController | undefined;
+  let reflectionAbort: AbortController | undefined;
 
   const seed = $derived(cards.find((card) => card.id === seedId));
   const selectedIds = $derived([seedId, ...additionalIds.filter((id) => id !== seedId)]);
@@ -72,12 +97,10 @@
       selectedCards.map(({ id, title, body, updatedAt }) => [id, title, body, updatedAt]),
     ]),
   );
-  const currentSuggestions = $derived(suggestions?.key === relatedKey ? suggestions : undefined);
-  const currentReflection = $derived(
-    reflection?.key === contextKey ? reflection.result : undefined,
-  );
-  const finding = $derived(findingKey === relatedKey);
-  const reflecting = $derived(reflectingKey === contextKey);
+  const relatedView = $derived(resolveRequest(relatedRequest, relatedKey));
+  const reflectionView = $derived(resolveRequest(reflectionRequest, contextKey));
+  const finding = $derived(relatedView.status === "loading");
+  const reflecting = $derived(reflectionView.status === "loading");
   const full = $derived(selectedCards.length >= MAX_EXPLORATION_CARDS);
   const searchMatches = $derived(
     search.trim()
@@ -93,14 +116,12 @@
   );
 
   onMount(() => {
-    mounted = true;
     track("opened", { selectedCardCount: selectedCards.length });
     void findRelated();
     return () => {
       track("closed", { selectedCardCount: selectedCards.length });
-      mounted = false;
-      relatedGeneration += 1;
-      reflectionGeneration += 1;
+      relatedAbort?.abort();
+      reflectionAbort?.abort();
     };
   });
 
@@ -130,56 +151,71 @@
   async function findRelated(): Promise<void> {
     if (!seed || finding) return;
     const key = relatedKey;
-    const generation = ++relatedGeneration;
-    findingKey = key;
-    relatedError = undefined;
+    relatedAbort?.abort();
+    const controller = new AbortController();
+    relatedAbort = controller;
+    const last = lastResult(relatedRequest);
+    relatedRequest = { status: "loading", key, last };
     try {
       const result = await suggestExploration({ seedId, question: question.trim(), sessionId });
-      if (!mounted || generation !== relatedGeneration || key !== relatedKey) return;
-      suggestions = {
-        key,
-        items: result.suggestions,
-        scannedCount: result.scannedCount,
-        totalCount: result.totalCount,
-      };
+      if (controller.signal.aborted) return;
+      relatedRequest =
+        key === relatedKey
+          ? {
+              status: "ready",
+              key,
+              data: {
+                items: result.suggestions,
+                scannedCount: result.scannedCount,
+                totalCount: result.totalCount,
+              },
+            }
+          : restoreLast(last);
     } catch (caught) {
-      if (mounted && generation === relatedGeneration && key === relatedKey) {
-        relatedError = {
-          key,
-          message: getErrorMessage(
-            caught,
-            "Related cards could not be found. Try again, or add cards yourself.",
-          ),
-        };
-      }
-    } finally {
-      if (mounted && generation === relatedGeneration) findingKey = undefined;
+      if (controller.signal.aborted) return;
+      relatedRequest =
+        key === relatedKey
+          ? {
+              status: "error",
+              key,
+              message: getErrorMessage(
+                caught,
+                "Related cards could not be found. Try again, or add cards yourself.",
+              ),
+              last,
+            }
+          : restoreLast(last);
     }
   }
 
   async function reflect(): Promise<void> {
     if (!seed || reflecting || !selectedCards.length) return;
     const key = contextKey;
-    const generation = ++reflectionGeneration;
-    reflectingKey = key;
-    reflectionError = undefined;
+    reflectionAbort?.abort();
+    const controller = new AbortController();
+    reflectionAbort = controller;
+    const last = lastResult(reflectionRequest);
+    reflectionRequest = { status: "loading", key, last };
     try {
       const result = await reflectOnCards({
         cardIds: selectedCards.map(({ id }) => id),
         question: question.trim(),
         sessionId,
       });
-      if (!mounted || generation !== reflectionGeneration || key !== contextKey) return;
-      reflection = { key, result };
+      if (controller.signal.aborted) return;
+      reflectionRequest =
+        key === contextKey ? { status: "ready", key, data: result } : restoreLast(last);
     } catch (caught) {
-      if (mounted && generation === reflectionGeneration && key === contextKey) {
-        reflectionError = {
-          key,
-          message: getErrorMessage(caught, "The reflection could not be completed. Try again."),
-        };
-      }
-    } finally {
-      if (mounted && generation === reflectionGeneration) reflectingKey = undefined;
+      if (controller.signal.aborted) return;
+      reflectionRequest =
+        key === contextKey
+          ? {
+              status: "error",
+              key,
+              message: getErrorMessage(caught, "The reflection could not be completed. Try again."),
+              last,
+            }
+          : restoreLast(last);
     }
   }
 
@@ -192,10 +228,10 @@
   }
 
   function selectIdea(idea: ReflectionResult["ideas"][number], ideaIndex: number): void {
-    if (!currentReflection) return;
+    if (reflectionView.status !== "ready") return;
     const origin = {
       sessionId,
-      runId: currentReflection.runId,
+      runId: reflectionView.data.runId,
       ideaIndex,
       sourceCardCount: new Set(idea.sourceIds).size,
     };
@@ -293,17 +329,18 @@
               onclick={findRelated}
               disabled={finding || !seed}
             >
-              {#if finding}Looking…{:else if currentSuggestions}Refresh{:else}Find related{/if}
+              {#if finding}Looking…{:else if relatedView.status === "ready"}Refresh{:else}Find
+                related{/if}
             </button>
           </div>
-          {#if finding}
+          {#if relatedView.status === "loading"}
             <p class="hint" role="status">Looking for useful connections and other perspectives…</p>
-          {:else if relatedError?.key === relatedKey}
-            <p class="error" role="alert">{relatedError.message}</p>
-          {:else if currentSuggestions}
-            {#if currentSuggestions.items.length}
+          {:else if relatedView.status === "error"}
+            <p class="error" role="alert">{relatedView.message}</p>
+          {:else if relatedView.status === "ready"}
+            {#if relatedView.data.items.length}
               <ul class="suggestions">
-                {#each currentSuggestions.items as suggestion (suggestion.cardId)}
+                {#each relatedView.data.items as suggestion (suggestion.cardId)}
                   {@const card = cards.find((candidate) => candidate.id === suggestion.cardId)}
                   {#if card}
                     <li>
@@ -332,10 +369,10 @@
                 card.
               </p>
             {/if}
-            {#if currentSuggestions.scannedCount < currentSuggestions.totalCount}
+            {#if relatedView.data.scannedCount < relatedView.data.totalCount}
               <p class="hint">
-                Considered {currentSuggestions.scannedCount} of {currentSuggestions.totalCount} other
-                cards. You can add any card below.
+                Considered {relatedView.data.scannedCount} of {relatedView.data.totalCount} other cards.
+                You can add any card below.
               </p>
             {/if}
           {:else}
@@ -379,17 +416,17 @@
 
       <section class="reflection" aria-labelledby={`${dialogId}-reflection`} aria-busy={reflecting}>
         <h3 id={`${dialogId}-reflection`}>Reflection</h3>
-        {#if reflecting}
+        {#if reflectionView.status === "loading"}
           <div class="reflection-empty" role="status">
             <p>Reading your chosen cards together…</p>
             <p class="hint">Looking for common threads, tensions, and possibilities.</p>
           </div>
-        {:else if reflectionError?.key === contextKey}
-          <p class="error" role="alert">{reflectionError.message}</p>
-        {:else if currentReflection}
+        {:else if reflectionView.status === "error"}
+          <p class="error" role="alert">{reflectionView.message}</p>
+        {:else if reflectionView.status === "ready"}
           <section class="reflection-section">
             <h4>What stands out</h4>
-            {#each currentReflection.observations as observation, index (index)}
+            {#each reflectionView.data.observations as observation, index (index)}
               <div class="observation">
                 <div class="reflection-prose">
                   <MemoryMarkdown parsed={parseMarkdown(observation.text)} />
@@ -401,7 +438,7 @@
           <section class="reflection-section">
             <h4>Possibilities to explore</h4>
             <p class="hint">New ideas inspired by these cards.</p>
-            {#each currentReflection.ideas as idea, index (index)}
+            {#each reflectionView.data.ideas as idea, index (index)}
               <article class="idea">
                 <h5>{idea.title}</h5>
                 <div class="reflection-prose">
@@ -418,11 +455,11 @@
               </article>
             {/each}
           </section>
-          {#if currentReflection.questions.length}
+          {#if reflectionView.data.questions.length}
             <section class="reflection-section">
               <h4>Questions to take further</h4>
               <ul class="questions">
-                {#each currentReflection.questions as followUp, index (index)}<li>
+                {#each reflectionView.data.questions as followUp, index (index)}<li>
                     <button
                       type="button"
                       class="source-link"
@@ -439,10 +476,12 @@
         {:else}
           <div class="reflection-empty">
             <p>
-              {reflection ? "Your context has changed." : "A connection can become a new thought."}
+              {reflectionView.stale
+                ? "Your context has changed."
+                : "A connection can become a new thought."}
             </p>
             <p class="hint">
-              {reflection
+              {reflectionView.stale
                 ? "Reflect again to work with your current cards and question."
                 : "Choose the cards you want to think with, add a question if you have one, then reflect."}
             </p>

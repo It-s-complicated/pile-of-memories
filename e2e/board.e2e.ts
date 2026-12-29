@@ -574,3 +574,45 @@ test("the rendered theme and links follow the draft while editing", async ({ pag
   await expect(dialog.getByRole("heading", { name: "After dark", exact: true })).toBeVisible();
   await expect(dialog).not.toContainText("Kitchen radio");
 });
+
+test("reverting an exploration question keeps the earlier reflection after a newer request finishes", async ({
+  page,
+}) => {
+  await signIn(page);
+  const card = page.getByRole("article", { name: "Memory: Lantern ferry" });
+  await card.getByRole("button", { name: "Explore", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Follow a thought" });
+  const question = dialog.getByRole("textbox", { name: /What would you like to explore\?/ });
+
+  await button(page, "Reflect on this card").click();
+  await expect(dialog.getByRole("button", { name: "Save as new card" })).toBeVisible();
+  await expect(dialog).toContainText("Mock idea: Lantern ferry");
+
+  const pending = Promise.withResolvers<Route>();
+  const completed = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && response.url().includes("reflectOnCards"),
+  );
+  const interception = await page.route("**/*", (route, request) => {
+    if (request.method() !== "POST" || !request.url().includes("reflectOnCards")) {
+      return route.fallback();
+    }
+    pending.resolve(route);
+  });
+
+  await question.fill("Second question");
+  await button(page, "Reflect on this card").click();
+  const route = await pending.promise;
+
+  // Return to the original question before the newer reflection settles.
+  await question.fill("");
+  await expect(dialog.getByRole("button", { name: "Save as new card" })).toBeVisible();
+
+  await route.continue();
+  await completed;
+  await interception.dispose();
+
+  await expect(dialog.getByRole("button", { name: "Save as new card" })).toBeVisible();
+  await expect(dialog).toContainText("Mock idea: Lantern ferry");
+  await expect(dialog).not.toContainText("Second question");
+});
